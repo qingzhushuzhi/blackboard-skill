@@ -1,0 +1,148 @@
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: #141916;
+  color: #edf1ea;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Noto Sans TC', sans-serif;
+}
+
+.sm-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.sm-topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: #18201b;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.sm-brand {
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sm-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6b7280;
+}
+
+.sm-dot.is-live {
+  background: #4ade80;
+  box-shadow: 0 0 8px rgba(74, 222, 128, 0.7);
+}
+
+.sm-select,
+.sm-btn {
+  background: rgba(255, 255, 255, 0.08);
+  color: #edf1ea;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.sm-btn:hover,
+.sm-select:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.sm-btn.is-primary {
+  background: #2f6f4e;
+  border-color: #46966c;
+}
+
+.sm-spacer {
+  flex: 1;
+}
+
+.sm-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.sm-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.52);
+  display: flex;
+  justify-content: flex-end;
+  z-index: 60;
+}
+
+.sm-drawer {
+  width: min(440px, 94vw);
+  height: 100%;
+  background: #1b241f;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 20px;
+  overflow-y: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sm-drawer h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.sm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #c8d2cc;
+}
+
+.sm-field input,
+.sm-field select,
+.sm-field textarea {
+  background: #111714;
+  color: #f3f7f4;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.sm-field textarea {
+  min-height: 120px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.sm-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.sm-hint {
+  font-size: 12px;
+  color: #93a39a;
+  line-height: 1.5;
+  margin: 0;
+}

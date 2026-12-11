@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "outDir": "dist/cli",
+    "rootDir": ".",
+    "skipLibCheck": true,
+    "strict": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "rewriteRelativeImportExtensions": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false
+  },
+  "include": [
+    "cli/**/*.ts",
+    "src/lib/**/*.ts",
+    "src/blackboard/types.ts",
+    "src/blackboard/figure.ts",
+    "src/blackboard/figure-check.ts",
+    "src/blackboard/math-check.ts",
+    "src/blackboard/validate.ts",
+    "src/blackboard/beat-repair.ts",
+    "src/blackboard/rich.ts",
+    "src/blackboard/timeline.ts",
+    "src/blackboard/spoken-number.ts",
+    "src/blackboard/problem-text.ts",
+    "src/blackboard/parts.ts",
+    "src/blackboard/demo-lessons.ts"
+  ]
+}
