@@ -1,6 +1,6 @@
 {
   "name": "blackboard-skill",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "本地沉浸式 AI 黑板课堂 CLI 与 Agent Skill（支持 Claude Code / Codex / WorkBuddy / Cursor）",
   "type": "module",
   "license": "MIT",
