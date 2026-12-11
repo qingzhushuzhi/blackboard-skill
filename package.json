@@ -4,6 +4,15 @@
   "description": "本地沉浸式 AI 黑板课堂 CLI 与 Agent Skill（支持 Claude Code / Codex / WorkBuddy / Cursor）",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/qingzhushuzhi/blackboard-skill.git"
+  },
+  "homepage": "https://github.com/qingzhushuzhi/blackboard-skill#readme",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "keywords": [
     "agent-skill",
     "claude-code",
