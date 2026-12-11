@@ -547,7 +547,7 @@ export default function ClassroomPlayer({
             camera={camera}
             visiblePages={writtenPages}
             dragging={dragging}
-            onItemClick={(id) => { if (!drag.current?.moved) setAsk({ about: id }); }}
+            onItemClick={onAsk ? (id) => { if (!drag.current?.moved) setAsk({ about: id }); } : undefined}
           />
         ) : (
           <div className="bb-loading">正在摆好黑板…</div>
@@ -593,7 +593,7 @@ export default function ClassroomPlayer({
             onAnswer={answer}
             onIdea={shareIdea}
             onAgain={() => dispatch({ type: 'replay' })}
-            onAsk={() => setAsk({})}
+            onAsk={onAsk ? () => setAsk({}) : undefined}
             onLiveParam={(value) => dispatch({ type: 'live_param', value })}
             onRestart={() => { follow(); dispatch({ type: 'restart' }); }}
           />
@@ -618,7 +618,9 @@ export default function ClassroomPlayer({
             {part && <strong className="bb-part">第（{part}）问</strong>}
             第 {state.cursor.beat + 1} / {lesson.beats.length}{pending ? '+' : ''} 拍
           </span>
-          <button type="button" className="bb-hand" onClick={() => setAsk({})} disabled={state.mode === 'idle'} title="举手提问">✋ 举手</button>
+          {onAsk && (
+            <button type="button" className="bb-hand" onClick={() => setAsk({})} disabled={state.mode === 'idle'} title="举手提问">✋ 举手</button>
+          )}
           <span className="bb-tools">
             <button type="button" onClick={() => changeZoom(-0.25)} disabled={zoom <= 1} title="缩小（Ctrl/⌘ + 滚轮）">－</button>
             <span className="bb-zoom">{Math.round(zoom * 100)}%</span>
@@ -692,7 +694,7 @@ function InteractionCard({
   onAnswer: (a: Answer, feedback?: { text: string; tone: 'right' | 'wrong' | 'info' }, given?: string) => void;
   onIdea: (text: string) => Promise<void>;
   onAgain: () => void;
-  onAsk: () => void;
+  onAsk?: () => void;
   onLiveParam: (v: number) => void;
   onRestart: () => void;
 }) {
@@ -705,7 +707,7 @@ function InteractionCard({
           <div className="bb-card-actions">
             <button type="button" className="is-primary" onClick={() => onAnswer('done')}>明白了</button>
             <button type="button" onClick={onAgain}>再讲一遍</button>
-            <button type="button" onClick={onAsk}>我有问题</button>
+            {onAsk && <button type="button" onClick={onAsk}>我有问题</button>}
           </div>
         </div>
       );

@@ -121,6 +121,12 @@ flowchart LR
 # 一键安装 Skill 到本机 Agent 工具
 blackboard-skill install-skill [--target claude|agents|workbuddy|cursor]
 
+# 一键升级到最新版本（自动更新全局 CLI + 同步最新 Skill 文件）
+blackboard-skill update
+
+# 查看当前版本并检查更新（日常使用每 24 小时也会无感检查一次）
+blackboard-skill --version
+
 # 启动内置样板课快速体验
 blackboard-skill demo --open
 

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import 'katex/dist/katex.min.css';
 import './blackboard/blackboard.css';
 import './app.css';
-import ClassroomPlayer, { type AskRequest, type SpeechCue } from './blackboard/ClassroomPlayer.tsx';
+import ClassroomPlayer, { type SpeechCue } from './blackboard/ClassroomPlayer.tsx';
 import { DEMO_LESSONS } from './blackboard/demo-lessons.ts';
-import type { Lesson, Target } from './blackboard/types.ts';
+import type { Lesson } from './blackboard/types.ts';
 import { detectLocale, STRINGS, type Locale } from './i18n.ts';
 import { LocalTtsDriver, type PublicTtsConfig, type TtsProvider } from './tts-client.ts';
 
@@ -20,27 +20,6 @@ const FALLBACK_TTS: PublicTtsConfig = {
   command: { bin: '', args: [], contentType: 'audio/wav' },
 };
 
-function formatTarget(t?: Target): string {
-  if (!t) return 'none';
-  if ('problem' in t) return `problem:"${t.problem}"`;
-  if ('item' in t) return t.span ? `item:${t.item}#${t.span}` : `item:${t.item}`;
-  return `fig:${t.fig}.${t.el}`;
-}
-
-function buildRaiseHandSnippet(lesson: Lesson, req: AskRequest): string {
-  const lines = [
-    `[Blackboard Follow-up]`,
-    `lessonId: ${lesson.id}`,
-    `afterBeatId: ${req.after}`,
-    `mode: ${req.mode ?? 'ask'}`,
-    `target: ${formatTarget(req.about)}`,
-  ];
-  if (req.answer?.given) lines.push(`studentAnswer: ${req.answer.given}`);
-  lines.push(`question: ${req.question}`);
-  lines.push(`instruction: Generate 1-3 remedial Beat JSON items and push via: blackboard-skill insert - --after ${req.after}`);
-  return lines.join('\n');
-}
-
 export default function App() {
   const [lesson, setLesson] = useState<Lesson>(DEMO_LESSONS[0]);
   const [lessonList, setLessonList] = useState<{ id: string; title: string }[]>(
@@ -52,8 +31,6 @@ export default function App() {
   const [ttsConfig, setTtsConfig] = useState<PublicTtsConfig>(FALLBACK_TTS);
   const [showTts, setShowTts] = useState(false);
   const [ttsSaved, setTtsSaved] = useState(false);
-  const [askPrompt, setAskPrompt] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
 
   // Editable form state for TTS drawer
   const [draftProvider, setDraftProvider] = useState<TtsProvider>('edge');
@@ -130,7 +107,6 @@ export default function App() {
         }
         if (data.jumpTo) {
           setJumpTo(data.jumpTo);
-          setAskPrompt(null);
         }
       });
       es.addEventListener('tts_config', (ev) => {
@@ -169,20 +145,6 @@ export default function App() {
   const handleSpeech = useCallback((cue: SpeechCue | null) => {
     ttsDriverRef.current?.sync(cue);
   }, []);
-
-  const handleAsk = useCallback(async (req: AskRequest) => {
-    // Wrong answers / predict ideas / stuck use ClassroomPlayer's built-in feedback cleanly without popping the drawer.
-    if (req.mode && req.mode !== 'ask') return 0;
-    setAskPrompt(buildRaiseHandSnippet(lesson, req));
-    setCopied(false);
-    return 0;
-  }, [lesson]);
-
-  const handleCopyPrompt = async () => {
-    if (!askPrompt) return;
-    await navigator.clipboard?.writeText(askPrompt).catch(() => undefined);
-    setCopied(true);
-  };
 
   const handleSaveTts = async () => {
     const patch = {
@@ -281,32 +243,9 @@ export default function App() {
           key={playerKey}
           lesson={lesson}
           jumpTo={jumpTo}
-          onAsk={handleAsk}
           onSpeech={handleSpeech}
-          active={!askPrompt}
         />
       </main>
-
-      {askPrompt && (
-        <div className="sm-drawer-backdrop" onClick={() => setAskPrompt(null)}>
-          <div className="sm-drawer" onClick={(e) => e.stopPropagation()}>
-            <h3>✋ {t.raiseHandTitle}</h3>
-            <p className="sm-hint">{t.raiseHandDesc}</p>
-            <label className="sm-field">
-              <textarea readOnly value={askPrompt} />
-            </label>
-            <div className="sm-row">
-              <button type="button" className="sm-btn is-primary" onClick={() => void handleCopyPrompt()}>
-                {copied ? `✓ ${t.copied}` : t.copyPrompt}
-              </button>
-              <button type="button" className="sm-btn" onClick={() => setAskPrompt(null)}>
-                {t.close}
-              </button>
-            </div>
-            <p className="sm-hint">{t.waitingPush}</p>
-          </div>
-        </div>
-      )}
 
       {showTts && (
         <div className="sm-drawer-backdrop" onClick={() => setShowTts(false)}>

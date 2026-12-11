@@ -18,6 +18,7 @@ import {
   ttsConfigPath,
   type TtsProvider,
 } from './tts.ts';
+import { checkForUpdate, formatUpdateNotice, readCurrentVersion, runSelfUpdate } from './update.ts';
 import type { Beat, Lesson } from '../src/blackboard/types.ts';
 
 function openBrowser(url: string): void {
@@ -65,6 +66,9 @@ function printHelp(): void {
 Usage:
   blackboard-skill install-skill [--target claude|agents|workbuddy|cursor]
                                                           Install the Skill into local Claude Code / Codex / WorkBuddy / Cursor skills folder
+  blackboard-skill update [--target claude|agents|workbuddy|cursor]
+                                                          Upgrade blackboard-skill to @latest and re-sync Skill files
+  blackboard-skill --version                              Show installed version and check for updates
   blackboard-skill check <lesson.json | ->                Validate & auto-repair a lesson JSON (math + figure + beats)
   blackboard-skill serve [lesson.json] [--port 4321] [--open]
                                                           Start local blackboard server (or hot-push if already running; pass --open to launch system browser)
@@ -98,10 +102,33 @@ export async function runCli(argv: string[]): Promise<void> {
     return;
   }
 
+  if (cmd === '-v' || cmd === '--version' || cmd === 'version') {
+    const info = await checkForUpdate({ force: true });
+    console.log(`blackboard-skill v${info.current}`);
+    const notice = formatUpdateNotice(info);
+    if (notice) console.log(notice);
+    return;
+  }
+
   const { positional, flags } = parseFlags(rest);
   const port = Number(flags.port ?? 4321) || 4321;
   const host = String(flags.host ?? '127.0.0.1');
   const baseUrl = `http://${host}:${port}`;
+
+  if (cmd === 'update') {
+    const target = typeof flags.target === 'string' ? flags.target.trim() : undefined;
+    const ok = await runSelfUpdate(target);
+    if (!ok) process.exitCode = 1;
+    return;
+  }
+
+  // Non-blocking 24h throttled update check (writes notice to stderr so JSON stdout stays clean).
+  if (cmd === 'check' || cmd === 'serve' || cmd === 'demo' || cmd === 'profile') {
+    void checkForUpdate().then((info) => {
+      const notice = formatUpdateNotice(info);
+      if (notice) console.error(notice);
+    }).catch(() => undefined);
+  }
 
   if (cmd === 'install-skill') {
     const rawTarget = typeof flags.target === 'string' ? flags.target.trim().toLowerCase() : '';

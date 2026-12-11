@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { installSkill } from '../dist/cli/cli/install-skill.js';
 import { checkAndRepairLesson, startBlackboardServer } from '../dist/cli/cli/server.js';
+import { checkForUpdate, compareSemver, formatUpdateNotice } from '../dist/cli/cli/update.js';
 
 test('checkAndRepairLesson validates general non-math lesson cleanly', () => {
   const report = checkAndRepairLesson({
@@ -161,5 +162,26 @@ test('installSkill copies SKILL.md and references into detected agent directorie
     assert.match(wbSchema, /MathPlan/);
   } finally {
     await rm(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('compareSemver and cached update check detect newer version without network', async () => {
+  assert.ok(compareSemver('0.1.2', '0.1.0') > 0);
+  assert.ok(compareSemver('0.1.0', '0.1.0') === 0);
+  assert.ok(compareSemver('0.1.0', '0.2.0') < 0);
+
+  const dir = await mkdtemp(join(tmpdir(), 'bb-upd-'));
+  const cacheFile = join(dir, 'update-check.json');
+  process.env.BLACKBOARD_SKILL_UPDATE_CACHE = cacheFile;
+  try {
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(cacheFile, JSON.stringify({ lastCheckedAt: Date.now(), latestVersion: '9.9.9' }), 'utf8');
+    const info = await checkForUpdate();
+    assert.equal(info.fromCache, true);
+    assert.equal(info.hasUpdate, true);
+    assert.match(formatUpdateNotice(info) ?? '', /blackboard-skill update/);
+  } finally {
+    delete process.env.BLACKBOARD_SKILL_UPDATE_CACHE;
+    await rm(dir, { recursive: true, force: true });
   }
 });

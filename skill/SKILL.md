@@ -90,6 +90,8 @@ When the user pastes a `[Blackboard Follow-up]` block containing `afterBeatId`, 
    ```
    The live blackboard will automatically close the raise-hand drawer, jump to the first remedial beat, and resume playback!
 
-### Mode C — Profile or Voice Reconfiguration
+### Mode C — Profile, Voice, or Skill Updates
 
 If the user asks to change their grade/level or switch TTS providers at any time, read [references/tts-config.md](references/tts-config.md) and run `blackboard-skill profile set ...` or `blackboard-skill tts set ...` followed by `blackboard-skill tts test`.
+
+If `blackboard-skill` prints an update notice on stderr (e.g. `发现新版本 v...`), do not interrupt the lesson — after opening the blackboard, briefly mention that a newer version is available and ask if they would like you to run `blackboard-skill update` to upgrade both the CLI and Skill automatically.
