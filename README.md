@@ -1,167 +1,197 @@
 <div align="center">
 
-# 🧑‍🏫 Blackboard Skill（AI 黑板课堂）
+# Blackboard Skill · AI 黑板课堂
 
-**给你的 Claude Code / Codex / WorkBuddy / Cursor 装上一块本地沉浸式 AI 黑板**
+**让 Claude Code、Codex、WorkBuddy 或 Cursor 在浏览器里，一步一步把题讲给你听。**
 
-粉笔逐行板书 · 彩色手绘圈画 · 确定性数学 CAS 验算 · 2D 几何约束作图 · 可插拔高拟真语音
+[![npm](https://img.shields.io/npm/v/blackboard-skill?color=2f6f4e)](https://www.npmjs.com/package/blackboard-skill)
+[![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-417e50)](https://nodejs.org/)
+[![MIT](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
-[![npm version](https://img.shields.io/npm/v/blackboard-skill?color=2f6f4e&label=npm)](https://www.npmjs.com/package/blackboard-skill)
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
-[![node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
-[![agents](https://img.shields.io/badge/Agents-Claude%20Code%20%7C%20Codex%20%7C%20WorkBuddy%20%7C%20Cursor-purple.svg)](#一-句话让你的-agent-自动安装推荐)
-
-**100% 本地运行 · 使用你自己的宿主 Agent 额度 · 零登录 · 零额外 API Key · 零 Python 依赖**
+[体验样板课](#体验样板课) · [安装 Skill](#安装-skill) · [课堂截图](#课堂截图) · [自己写一节课](#自己写一节课) · [本地开发](#本地开发)
 
 </div>
 
----
+![折叠求角样板课，左侧是题目与角度推导，右侧是矩形折叠图，下方邀请学生思考两角的关系](./docs/screenshots/folding.jpg)
 
-## ⚡ 一句话让你的 Agent 自动安装（推荐）
+图中的折痕为什么能平分那个角？你可以回放折叠过程，点选黑板上的等式，带着这一步的上下文回到 Agent 追问。Agent 补充讲解后，原来的黑板会接着播。
 
-不用自己折腾命令行！点击下方代码块右上角的 **复制按钮**，直接发给你的 **WorkBuddy / Claude Code / Codex / Cursor**，让它全自动帮你装包、装 Skill 并验通：
+## 体验样板课
 
-```text
-请帮我安装并配置 blackboard-skill（AI 黑板课堂 Skill）：
-1. 检查本机 Node.js（需要 >= 20），运行 `npm i -g blackboard-skill --registry=https://registry.npmjs.org` 安装 CLI（如果全局安装无权限，改用 `npx -y blackboard-skill`）；
-2. 运行 `blackboard-skill install-skill` 把 Skill 自动安装到我当前使用的 Agent 工具目录；
-3. 运行 `blackboard-skill --help` 确认安装成功，然后告诉我可以直接开始用黑板讲题了。
+准备好 [Node.js 20 或更高版本](https://nodejs.org/)，在终端运行下面的命令。体验内置课程无需配置 Agent 或 API Key。
+
+```bash
+npx -y blackboard-skill demo --open
 ```
 
-### 或者在终端手动一行安装
+浏览器会打开 [本地黑板](http://127.0.0.1:4321)。从左上角选择课程，点击「开始上课」。在内置浏览器中使用时可以省略 `--open`，直接打开上面的链接。按 `Ctrl+C` 停止服务。
+
+| 想体验的功能 | 选这节课 | 可以试试 |
+| --- | --- | --- |
+| 动态几何 | 折叠求角 | 回看第 4 步，观察折痕两边的角怎样重合 |
+| 动手操作 | 嵌套正方形 | 第 5 步拖动滑块，把外层四角折进来 |
+| 图像与代数 | 二次函数的区间最值 | 第 4 步拖动参数，再到第 7 步选出最小值的位置 |
+| 逐行推导 | 简便运算 | 第 9 步写出约分结果，也可以输入等价算式 |
+
+> 本页截图和操作说明对应仓库当前代码。`npx` 运行 npm 已发布版。想直接体验仓库里的更新，请按[本地开发](#本地开发)运行。
+
+## 安装 Skill
+
+复制这段话交给你正在使用的 Agent。
+
+```text
+请帮我安装 blackboard-skill（AI 黑板课堂）。
+检查 Node.js 版本是否至少为 20。运行 npx -y blackboard-skill install-skill，
+然后用 npx -y blackboard-skill --help 验证 CLI，告诉我 Skill 安装到了哪个目录。
+如果需要重新打开对话才能使用，请提醒我。
+```
+
+也可以直接在终端安装。安装器会查找本机已有的 Agent 目录。若没有识别到，默认写入 `~/.agents` 和 `~/.claude` 下的 `skills` 目录。
 
 ```bash
 npx -y blackboard-skill install-skill
 ```
 
 <details>
-<summary>只安装到指定 Agent 工具（展开查看）</summary>
+<summary>仅安装到指定 Agent，或全局安装 CLI</summary>
 
 ```bash
-npx -y blackboard-skill install-skill --target workbuddy
-npx -y blackboard-skill install-skill --target claude
+# 任选一条
 npx -y blackboard-skill install-skill --target agents      # Codex / Open Agent Skills
-npx -y blackboard-skill install-skill --target cursor
+npx -y blackboard-skill install-skill --target claude      # Claude Code
+npx -y blackboard-skill install-skill --target workbuddy   # WorkBuddy
+npx -y blackboard-skill install-skill --target cursor      # Cursor
+
+# 常用 CLI 时可选全局安装
+npm install -g blackboard-skill
+blackboard-skill --help
 ```
 
 </details>
 
----
-
-## 💬 装完后，试试直接对你的 Agent 说
-
-新建一个对话，直接发下面任意一句即可开课：
+在新对话里试试下面任意一句。第一次开课时，Agent 会询问学段、讲解节奏和语音偏好。
 
 ```text
-用黑板课堂给我讲一下：已知 a + b = 5，ab = 6，求 a² + b² 的值。
+用黑板课堂讲这道题。已知 a + b = 5，ab = 6，求 a² + b²。先让我试着展开完全平方公式。
 ```
 
 ```text
-用黑板课堂给我讲一道几何题：在直角三角形 ABC 中，∠C = 90°，AC = 3，BC = 4，求斜边 AB 上的高。
+用黑板课堂画图讲一下，直角三角形两条直角边长 3 和 4，怎么求斜边上的高？
 ```
 
 ```text
-用黑板课堂给我讲讲为什么二分查找的时间复杂度是 O(log n)。
+用黑板课堂演示二分查找。每一步都把剩下的搜索范围写出来，最后讲讲为什么是 O(log n)。
 ```
 
-> **首次开课智能引导**：第一次使用时，Agent 会先简短询问你的 **年级/学段、当前水平节奏、语音偏好** 并记住（保存在 `~/.blackboard-skill/profile.json`），后续讲题自动适配术语深浅与节拍，不再重复打扰。
+## 课堂截图
 
----
+### 看图、作答和回看
 
-## 🌟 为什么不是又一个纯文本 Prompt？
+左图中，粉色虚线表示抛物线的对称轴，绿色点标出了指定区间上的最低点。右图展示窄屏单栏布局，可以直接拖动滑块折叠四个角。
 
-市面上大多数教学 Skill 只是在聊天框里输出一长段文字。`blackboard-skill` 把**确定性数学引擎 + 真实黑板渲染器 + 导演时间轴**搬到了你本地：
+<p align="center">
+  <img src="./docs/screenshots/quadratic.jpg" width="71%" alt="二次函数区间最值，观察顶点落在区间外时的选择题">
+  <img src="./docs/screenshots/squares-phone.jpg" width="26%" alt="竖屏单栏中的嵌套正方形，四个角随滑块向内翻折">
+</p>
 
-| 维度 | 普通对话 / 文本 Skill | `blackboard-skill` |
-| --- | --- | --- |
-| **讲解形态** | 一整屏静态文字与公式墙 | 16:9 墨绿粉笔黑板，逐行书写、彩色粉笔圈画/下划线/箭头指点、两行跟随字幕 |
-| **数学正确性** | 靠 LLM 心算，容易一本正经胡说 | 内置 **CAS 恒等式自验** 与 **选择/填空等价判分**，算错自动打回重写 |
-| **几何作图** | 靠 ASCII 或模型手写坐标，图形错位 | 内置 **2D 几何约束求解器**（`FigureProgram`），支持折叠/动点动画与辅助线渐进显隐 |
-| **互动与举手** | 被动看答案 | 每 2–3 拍穿插预测/选择/判断/填空卡；随时点板书或「✋ 举手」带锚点提问，同一块黑板 SSE 热更新续播 |
-| **语音朗读** | 无声或简陋浏览器机械音 | 默认 **Edge-TTS 神经语音**（免 Key 零算力），支持 **Kokoro-82M 纯本地开源离线**、OpenAI 兼容与火山豆包 |
-| **适用范围** | — | **数学专精 + 万物可讲**：非数学题（算法、物理、技术概念）自动跳过 CAS 验算，照样黑板讲透 |
+- **控制进度**　空格暂停或继续，点底部分段进度条跳到任一步。「重讲」可以重新做这一题。
+- **查看板书**　用滚轮、上下键或上下滑动翻页。放大后可以拖动画面，点「回到老师」恢复跟随。
+- **调整显示**　可切换黑板、柔和、浅色三种主题和简中、繁中、英文界面。课程原文保持不变。
 
----
+### 举手追问
 
-## 🏗️ 工作原理（双端协同，100% 本地）
+例如，看到 `(a+b)²` 展开后出现两个交叉项，想知道它们是怎么来的。
 
-```mermaid
-flowchart LR
-  U[用户在 Agent 对话框提问] --> A[宿主 Agent 走你的额度<br/>按 SKILL.md 生成结构化课稿]
-  A --> C[blackboard-skill check<br/>CAS 数学自验 + 几何约束校验 + 节拍修复]
-  C -->|校验不通过自动重试| A
-  C -->|通过| S[blackboard-skill serve<br/>本地轻量 HTTP + SSE 服务]
-  S --> B[黑板播放器 127.0.0.1:4321<br/>粉笔动画 · 本地判分 · 两行字幕 · 0.75x–3x · TTS]
-  B -.->|点击板书 / ✋ 举手复制锚点| U
-  A -.->|blackboard-skill insert --after| S
-```
+1. 点一下对应的板书或图形，也可以直接点「举手」。课堂会暂停。
+2. 写下问题，点「复制提问」，把 `[Blackboard Follow-up]` 开头的内容粘贴到 Agent 对话中。浏览器不允许访问剪贴板时，可以手动复制。
+3. 保持本地服务运行。Agent 插入补充讲解后，提问框会关闭，黑板从新增的步骤续播。
 
-- **专为 WorkBuddy / 内置浏览器分屏优化**：`serve` 默认只启动本地服务，不重复弹出外部系统浏览器（纯终端用户可加 `--open` 自动打开浏览器）。
+<p align="center">
+  <img src="./docs/screenshots/follow-up.jpg" width="49%" alt="选中展开式，询问交叉相乘为什么会得到两个 ab">
+  <img src="./docs/screenshots/algebra.jpg" width="49%" alt="插讲后增加蓝色板书 ab 加 ba 等于 2ab，右栏得出平方和为 13">
+</p>
 
----
+提问内容包含题目、当前讲稿、选中的板书和问题。**复制后需要你主动粘贴给 Agent**，网页不会自动发送聊天消息。插讲保存在当前服务的内存里，切换课程后仍能回看，停止服务后清空。
 
-## 🔊 语音配置（TTS）
+## 自己写一节课
 
-支持在黑板右上角 **🔊 语音配置** 面板可视化切换，也支持命令行配置（持久化在 `~/.blackboard-skill/tts.json`）：
+Agent 按 [SKILL.md](./skill/SKILL.md) 生成 JSON 课稿。每一步称为一「拍」，由口语讲稿 `say`、板书动作 `actions` 和课堂互动 `interaction` 组成。讲稿里的 `[[1]]` 与动作的 `at: 1` 对应，播放器负责排版和翻页。
 
-| 引擎 | 类型 | 特点 | 配置命令 |
-| --- | --- | --- | --- |
-| **Edge-TTS**（默认） | 免 Key 神经语音 | 零算力、开箱即响，自动按简/繁/英切音色（晓晓/曉臻/Aria），断网自动回退浏览器朗读 | `blackboard-skill tts set --provider edge --edge-voice auto` |
-| **Kokoro-82M** | **纯本地开源离线**（Apache-2.0） | 82M 参数 CPU / Apple Silicon 实时跑，中英双语自然；首次引导时 Agent 可直接帮你用终端装好 | `blackboard-skill tts set --provider kokoro --kokoro-url http://127.0.0.1:8880/v1` |
-| **OpenAI 兼容** | 云端 / 本地网关 | 兼容 OpenAI、本地 **CosyVoice 2**、**Fish-Speech**、**ChatTTS** 等 `/v1/audio/speech` 接口 | `blackboard-skill tts set --provider openai --openai-base-url ... --openai-key ...` |
-| **火山 / 豆包 TTS** | 商业高拟真 | 支持字节火山双向流式语音合成 | `blackboard-skill tts set --provider volcano --volc-key ... --volc-speaker ...` |
-| **Webhook / 本地命令** | 完全自定义 | 对接任意 HTTP 接口或本地二进制（如 `piper`、`sherpa-onnx`、`say`） | 见 [`skill/references/tts-config.md`](./skill/references/tts-config.md) |
-| **静音（`off`）** | 仅字幕 | 专注看黑板与两行跟随字幕 | `blackboard-skill tts set --provider off` |
-
----
-
-## 🛠️ CLI 命令速查
+仓库提供了上图的[完整课稿](./examples/sum-of-squares.json)和[补充讲解](./examples/followup.json)。按[本地开发](#本地开发)构建后，在仓库根目录运行以下命令。
 
 ```bash
-# 一键安装 Skill 到本机 Agent 工具
-blackboard-skill install-skill [--target claude|agents|workbuddy|cursor]
+node bin/cli.mjs check examples/sum-of-squares.json
+node bin/cli.mjs serve examples/sum-of-squares.json --open
+```
 
-# 一键升级到最新版本（自动更新全局 CLI + 同步最新 Skill 文件）
-blackboard-skill update
+在第 3 步看到完全平方公式后，另开终端运行下面的命令，就能在没有 Agent 的情况下体验一次插讲。
 
-# 查看当前版本并检查更新（日常使用每 24 小时也会无感检查一次）
-blackboard-skill --version
+```bash
+node bin/cli.mjs insert examples/followup.json --after b3 --lesson sum-of-squares
+```
 
-# 启动内置样板课快速体验
-blackboard-skill demo --open
+- `check` 把校验报告和修复后的课稿打印到标准输出，保留源文件。查看 `repairNotes` 可以知道哪些动作或题型被修改过。
+- `serve` 启动本地服务。如果同端口已有课堂，则推送新课。`push` 仅向已经运行的服务推送。校验失败时，两者都会保留原来的课堂。
+- `insert` 需要用 `--after` 指定当前课稿中的步骤 ID。建议同时用 `--lesson` 确认课程，避免切课后插错位置。自定义端口时，给 `serve`、`push` 和 `insert` 加上相同的 `--port`。
 
-# 校验并自动修复课程 JSON（数学 + 几何 + 节拍）
-blackboard-skill check lesson.json
+**验算范围**　数学课稿可附带 `math`，列出步骤结果和待检验的等式。引擎对常量求值，对变量使用固定样本做数值比较，并核对选择题和填空题的答案是否与步骤结果一致。无法核对的判分题会转为「想一想」。这些检查不能替代数学证明，也无法判断讲稿里的每一句推理。概念课可以省略 `math`。
 
-# 启动本地黑板服务（端口已运行时自动热推送新课）
-blackboard-skill serve lesson.json [--port 4321] [--open]
+继续阅读 [课稿字段与互动类型](./skill/references/lesson-schema.md) · [几何作图指令](./skill/references/figure-dsl.md)
 
-# 向当前黑板插入举手插讲拍并自动跳转续播
-blackboard-skill insert followup.json --after b3
+## 语音和数据
 
-# 查看 / 修改 / 重置学习者画像（~/.blackboard-skill/profile.json）
+黑板服务默认运行在本机 `127.0.0.1:4321`。CLI 仅支持 `127.0.0.1` 和 `localhost`，浏览器通过同源接口访问服务。板书渲染、几何计算和答题判分在本地完成。
+
+生成新课使用你的 Agent 账户和额度。**默认的 Edge-TTS 会将朗读文本发送给在线语音服务**。只需要板书和字幕时，可在开始上课前点击右上角的语音按钮，选择「静音」并保存。
+
+| 语音引擎 | 使用方式 |
+| --- | --- |
+| `edge` | 默认在线朗读，无需密钥。合成失败时尝试浏览器朗读 |
+| `off` | 静音，保留字幕和所有互动 |
+| `browser` | 使用浏览器提供的语音，是否联网取决于所选音色 |
+| `kokoro` | 连接自行启动的本地 Kokoro 服务 |
+| `openai` / `volcano` | 连接 OpenAI 兼容接口或火山引擎，费用由服务商决定 |
+| `webhook` / `command` | 调用自定义 HTTP 服务或本机可执行程序，只配置你信任的服务和命令 |
+
+学习偏好保存在 `~/.blackboard-skill/profile.json`，语音配置保存在 `~/.blackboard-skill/tts.json`。后者可能包含明文密钥，请勿分享。配置示例见[语音设置指南](./skill/references/tts-config.md)。
+
+<details>
+<summary>学习偏好、语音和更新命令</summary>
+
+以下命令假设已全局安装 CLI。如果只安装了 Skill，可把 `blackboard-skill` 换成 `npx -y blackboard-skill`。
+
+```bash
 blackboard-skill profile show
 blackboard-skill profile set --grade "高一" --level standard --language zh-CN
 blackboard-skill profile reset
 
-# 查看 / 配置 / 验通语音（~/.blackboard-skill/tts.json）
 blackboard-skill tts show
+blackboard-skill tts set --provider off
+blackboard-skill tts set --provider edge --edge-voice auto
 blackboard-skill tts test
+
+blackboard-skill --version
+blackboard-skill update
 ```
 
----
+`check`、`serve`、`demo` 和 `profile` 会检查 npm 最新版本，成功查询后缓存 24 小时。设置环境变量 `BLACKBOARD_SKILL_NO_UPDATE_CHECK=1` 可关闭版本查询。
 
-## 🤝 本地开发
+</details>
+
+## 本地开发
 
 ```bash
 git clone https://github.com/qingzhushuzhi/blackboard-skill.git
 cd blackboard-skill
-npm install
+npm ci
 npm run typecheck
 npm run build
 npm test
+node bin/cli.mjs demo --open
 ```
 
-## 📄 License
+开发播放器时，保留上面的服务，在另一个终端运行 `npm run dev`。Vite 会把 `/api` 代理到 `127.0.0.1:4321`。修改 CLI 后运行 `npm run build:cli` 并重启服务。
+
+## 许可
 
 [MIT](./LICENSE)

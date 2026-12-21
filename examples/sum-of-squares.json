@@ -1,0 +1,83 @@
+{
+  "math": {
+    "steps": [
+      { "id": "s1", "claim": "展开和的平方", "why": "乘法分配律", "results": { "coefficient": "2" } },
+      { "id": "s2", "claim": "移项后代入已知条件", "why": "等式两边减去同一项", "results": { "sum": "13" } }
+    ],
+    "checks": [
+      { "left": "(a+b)^2", "right": "a^2+2*a*b+b^2" },
+      { "left": "5^2-2*6", "right": "13" }
+    ],
+    "answer": { "text": "$a^2+b^2=13$", "value": "13" }
+  },
+  "lesson": {
+    "id": "sum-of-squares",
+    "title": "用完全平方公式求平方和",
+    "problem": "已知 $a+b=5$，$ab=6$，求 $a^2+b^2$ 的值。",
+    "figures": [],
+    "beats": [
+      {
+        "id": "b1",
+        "phase": "open",
+        "say": "题目给出了两个数的和与积。我们能直接用它们算出平方和。",
+        "actions": [],
+        "interaction": { "kind": "none" }
+      },
+      {
+        "id": "b2",
+        "phase": "read",
+        "say": "先把两个数的和平方。[[1]]展开后，除了两个平方项，中间还有什么？",
+        "actions": [
+          { "at": 1, "op": "mark", "target": { "problem": "a+b=5" }, "style": "underline", "color": "yellow" },
+          { "at": 1, "op": "write", "item": { "id": "product", "kind": "line", "text": "$(a+b)^2=(a+b)(a+b)$" } }
+        ],
+        "interaction": {
+          "kind": "choice",
+          "step": "s1",
+          "prompt": "展开后，$ab$ 的系数是多少？",
+          "options": ["$1$", "$2$", "$4$"],
+          "answer": 1,
+          "feedback": ["还漏了一次交叉相乘。", "对，两次交叉相乘得到相同的积。", "一共有四项，只有两项是交叉相乘。"]
+        }
+      },
+      {
+        "id": "b3",
+        "phase": "teach",
+        "say": "交叉相乘两次，得到两个相同的积。[[1]]把这两项合并，[[2]]这就是完全平方公式。",
+        "actions": [
+          { "at": 1, "op": "write", "item": { "id": "expand", "kind": "line", "text": "$=a^2+\\mark{cross}{ab+ba}+b^2$" } },
+          { "at": 1, "op": "mark", "target": { "item": "expand", "span": "cross" }, "style": "underline", "color": "pink" },
+          { "at": 2, "op": "write", "item": { "id": "identity", "kind": "line", "text": "$(a+b)^2=a^2+2ab+b^2$", "tone": "key" } }
+        ],
+        "interaction": { "kind": "check" }
+      },
+      {
+        "id": "b4",
+        "phase": "teach",
+        "say": "要得到平方和，就要减掉多出来的两项。[[1]]再把和与积代进去。[[2]]你来算算，结果是多少？",
+        "actions": [
+          { "at": 1, "op": "write", "item": { "id": "isolate", "kind": "line", "text": "$a^2+b^2=(a+b)^2-2ab$", "break": "column" } },
+          { "at": 2, "op": "mark", "target": { "problem": "ab=6" }, "style": "circle", "color": "blue" },
+          { "at": 2, "op": "write", "item": { "id": "substitute", "kind": "line", "text": "$=5^2-2\\times 6$" } }
+        ],
+        "interaction": {
+          "kind": "input",
+          "step": "s2",
+          "prompt": "平方和 $a^2+b^2$ 等于多少？",
+          "value": "13",
+          "feedback": { "right": "对，二十五减十二等于十三。", "wrong": "先算五的平方，再减去两个六。" }
+        }
+      },
+      {
+        "id": "b5",
+        "phase": "wrap",
+        "say": "所以平方和是十三。[[1]]记住，和的平方比平方和多了两倍的积。[[2]]",
+        "actions": [
+          { "at": 1, "op": "write", "item": { "id": "answer", "kind": "answer", "text": "$a^2+b^2=13$" } },
+          { "at": 2, "op": "write", "item": { "id": "summary", "kind": "note", "text": "和的平方 − 两倍的积 = 平方和" } }
+        ],
+        "interaction": { "kind": "end" }
+      }
+    ]
+  }
+}

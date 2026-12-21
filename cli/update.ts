@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { packageRoot } from './paths.ts';
 
 const PACKAGE_NAME = 'blackboard-skill';
 const REGISTRY_URL = `https://registry.npmjs.org/${PACKAGE_NAME}/latest`;
@@ -26,10 +26,7 @@ export function updateCachePath(): string {
 }
 
 export async function readCurrentVersion(): Promise<string> {
-  const here = fileURLToPath(new URL('.', import.meta.url));
-  const pkgPath = here.includes('/dist/cli/')
-    ? join(here, '..', '..', '..', 'package.json')
-    : join(here, '..', 'package.json');
+  const pkgPath = join(packageRoot, 'package.json');
   try {
     const raw = await readFile(pkgPath, 'utf8');
     const parsed = JSON.parse(raw) as { version?: string };

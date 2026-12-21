@@ -9,7 +9,7 @@ import {
   type LearnerLevel,
   type PreferredLanguage,
 } from './profile.ts';
-import { checkAndRepairLesson, startBlackboardServer, type LessonPayload } from './server.ts';
+import { checkAndRepairLesson, startBlackboardServer } from './server.ts';
 import {
   loadTtsConfig,
   saveTtsConfig,
@@ -18,7 +18,7 @@ import {
   ttsConfigPath,
   type TtsProvider,
 } from './tts.ts';
-import { checkForUpdate, formatUpdateNotice, readCurrentVersion, runSelfUpdate } from './update.ts';
+import { checkForUpdate, formatUpdateNotice, runSelfUpdate } from './update.ts';
 import type { Beat, Lesson } from '../src/blackboard/types.ts';
 
 function openBrowser(url: string): void {
@@ -47,7 +47,7 @@ function parseFlags(args: string[]): { positional: string[]; flags: Record<strin
     if (a.startsWith('--')) {
       const key = a.slice(2);
       const next = args[i + 1];
-      if (next && !next.startsWith('--')) {
+      if (key !== 'open' && next && !next.startsWith('--')) {
         flags[key] = next;
         i += 1;
       } else {
@@ -74,7 +74,7 @@ Usage:
                                                           Start local blackboard server (or hot-push if already running; pass --open to launch system browser)
   blackboard-skill push <lesson.json | -> [--port 4321]
                                                           Push a new lesson to the running local blackboard server
-  blackboard-skill insert <beats.json | -> --after <beatId> [--port 4321]
+  blackboard-skill insert <beats.json | -> --after <beatId> [--lesson <lessonId>] [--port 4321]
                                                           Insert raise-hand remedial beats into the live blackboard
   blackboard-skill demo [--port 4321] [--open]            Launch blackboard with built-in demo lessons
   blackboard-skill profile show                           Show saved learner profile (${profileConfigPath()})
@@ -88,8 +88,10 @@ Usage:
 
 async function isServerRunning(baseUrl: string): Promise<boolean> {
   try {
-    const res = await fetch(`${baseUrl}/api/health`);
-    return res.ok;
+    const res = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(2000) });
+    if (!res.ok) return false;
+    const data = await res.json() as { ok?: boolean; lessonId?: string; revision?: number } | null;
+    return data?.ok === true && typeof data.lessonId === 'string' && Number.isInteger(data.revision);
   } catch {
     return false;
   }
@@ -111,8 +113,14 @@ export async function runCli(argv: string[]): Promise<void> {
   }
 
   const { positional, flags } = parseFlags(rest);
-  const port = Number(flags.port ?? 4321) || 4321;
+  const port = Number(flags.port ?? 4321);
   const host = String(flags.host ?? '127.0.0.1');
+  if (['serve', 'demo', 'push', 'insert'].includes(cmd)) {
+    if (flags.port === true || !Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error('--port must be an integer between 1 and 65535.');
+    }
+    if (host !== '127.0.0.1' && host !== 'localhost') throw new Error('Use 127.0.0.1 or localhost for the local blackboard.');
+  }
   const baseUrl = `http://${host}:${port}`;
 
   if (cmd === 'update') {
@@ -134,8 +142,11 @@ export async function runCli(argv: string[]): Promise<void> {
     const rawTarget = typeof flags.target === 'string' ? flags.target.trim().toLowerCase() : '';
     const valid = new Set<SkillHost>(['claude', 'agents', 'workbuddy', 'cursor']);
     const targets = rawTarget && rawTarget !== 'all'
-      ? rawTarget.split(',').map((s) => s.trim() as SkillHost).filter((s) => valid.has(s))
+      ? [...new Set(rawTarget.split(',').map((s) => s.trim() as SkillHost))]
       : undefined;
+    if (flags.target === true || targets?.some((host) => !valid.has(host))) {
+      throw new Error('Expected --target claude, agents, workbuddy or cursor.');
+    }
     const res = await installSkill({ targets });
     console.log('Installed Blackboard Skill (blackboard-skill):');
     for (const item of res.installed) {
@@ -152,7 +163,7 @@ export async function runCli(argv: string[]): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    const data = (await readJsonInput(src)) as Lesson | LessonPayload;
+    const data = await readJsonInput(src);
     const report = checkAndRepairLesson(data);
     console.log(JSON.stringify(report, null, 2));
     if (!report.ok) process.exitCode = 1;
@@ -181,6 +192,8 @@ export async function runCli(argv: string[]): Promise<void> {
   if (cmd === 'insert') {
     const src = positional[0];
     const afterBeatId = typeof flags.after === 'string' ? flags.after : '';
+    if (!afterBeatId) throw new Error('Missing --after <beatId>.');
+    if (flags.lesson === true) throw new Error('Missing --lesson <lessonId>.');
     if (!src) {
       console.error('Missing beats JSON file (or "-").');
       process.exitCode = 1;
@@ -191,7 +204,7 @@ export async function runCli(argv: string[]): Promise<void> {
     const res = await fetch(`${baseUrl}/api/beats/insert`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ afterBeatId, beats }),
+      body: JSON.stringify({ afterBeatId, lessonId: flags.lesson, beats }),
     });
     const out = await res.json();
     console.log(JSON.stringify(out, null, 2));
@@ -205,9 +218,9 @@ export async function runCli(argv: string[]): Promise<void> {
     let rawPayload: unknown = null;
     if (src) {
       rawPayload = await readJsonInput(src);
-      const report = checkAndRepairLesson(rawPayload as Lesson | LessonPayload);
-      if (report.repaired.beats.length === 0) {
-        console.error('Lesson has no valid beats:', JSON.stringify(report, null, 2));
+      const report = checkAndRepairLesson(rawPayload);
+      if (!report.ok) {
+        console.error('Lesson validation failed:', JSON.stringify(report, null, 2));
         process.exitCode = 1;
         return;
       }
@@ -223,6 +236,11 @@ export async function runCli(argv: string[]): Promise<void> {
           body: JSON.stringify(rawPayload),
         });
         const out = await res.json();
+        if (!res.ok) {
+          console.error(JSON.stringify(out, null, 2));
+          process.exitCode = 1;
+          return;
+        }
         console.log(`Updated running blackboard at ${baseUrl}`);
         console.log(JSON.stringify(out, null, 2));
       } else {

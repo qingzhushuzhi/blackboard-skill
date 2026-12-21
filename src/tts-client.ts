@@ -19,6 +19,8 @@ export class LocalTtsDriver {
   private audio: HTMLAudioElement | null = null;
   private objectUrl: string | null = null;
   private abort: AbortController | null = null;
+  private playbackRate = 1;
+  private usingBrowser = false;
   private config: PublicTtsConfig;
 
   constructor(config: PublicTtsConfig) {
@@ -44,8 +46,10 @@ export class LocalTtsDriver {
       URL.revokeObjectURL(this.objectUrl);
       this.objectUrl = null;
     }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    if (this.usingBrowser) {
       window.speechSynthesis.cancel();
+      window.speechSynthesis.resume();
+      this.usingBrowser = false;
     }
   }
 
@@ -56,23 +60,21 @@ export class LocalTtsDriver {
     }
 
     if (!cue.playing) {
+      // The reply can arrive after the learner has raised their hand.
+      if (this.abort && !this.audio && !this.usingBrowser) this.stop();
       if (this.audio && !this.audio.paused) this.audio.pause();
-      if (this.config.provider === 'browser' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.pause();
-      }
+      if (this.usingBrowser) window.speechSynthesis.pause();
       return;
     }
 
     // Resume or update playback rate if same beat key.
     if (cue.key === this.lastKey) {
-      const effectiveRate = Math.max(0.5, Math.min(3, cue.rate * (this.config.rate || 1)));
+      this.playbackRate = Math.max(0.5, Math.min(3, cue.rate * (this.config.rate || 1)));
       if (this.audio) {
-        this.audio.playbackRate = effectiveRate;
-        if (this.audio.paused) void this.audio.play().catch(() => undefined);
+        this.audio.playbackRate = this.playbackRate;
+        if (this.audio.paused && !this.audio.ended) void this.audio.play().catch(() => undefined);
       }
-      if (this.config.provider === 'browser' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
-      }
+      if (this.usingBrowser && window.speechSynthesis.paused) window.speechSynthesis.resume();
       return;
     }
 
@@ -84,18 +86,10 @@ export class LocalTtsDriver {
   async speakText(text: string, rate = 1): Promise<void> {
     const clean = text.trim();
     if (!clean || this.config.provider === 'off') return;
+    this.playbackRate = Math.max(0.5, Math.min(3, rate));
 
     if (this.config.provider === 'browser') {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-      const utter = new SpeechSynthesisUtterance(clean);
-      utter.rate = Math.max(0.5, Math.min(3, rate));
-      const isCjk = /[\u4e00-\u9fff]/.test(clean);
-      utter.lang = isCjk ? 'zh-CN' : 'en-US';
-      if (this.config.browserVoice) {
-        const match = window.speechSynthesis.getVoices().find((v) => v.name === this.config.browserVoice);
-        if (match) utter.voice = match;
-      }
-      window.speechSynthesis.speak(utter);
+      this.speakBrowserFallback(clean);
       return;
     }
 
@@ -105,11 +99,12 @@ export class LocalTtsDriver {
       const res = await fetch('/api/tts/speak', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: clean, rate }),
+        // Apply speed once on the audio element, including mid-utterance changes.
+        body: JSON.stringify({ text: clean, rate: 1 }),
         signal: ctrl.signal,
       });
       if (!res.ok) {
-        this.speakBrowserFallback(clean, rate);
+        if (!ctrl.signal.aborted) this.speakBrowserFallback(clean);
         return;
       }
       const blob = await res.blob();
@@ -117,19 +112,24 @@ export class LocalTtsDriver {
       const url = URL.createObjectURL(blob);
       this.objectUrl = url;
       const audio = new Audio(url);
-      audio.playbackRate = Math.max(0.5, Math.min(3, rate));
+      audio.playbackRate = this.playbackRate;
       this.audio = audio;
       await audio.play().catch(() => undefined);
     } catch {
-      if (!ctrl.signal.aborted) this.speakBrowserFallback(clean, rate);
+      if (!ctrl.signal.aborted) this.speakBrowserFallback(clean);
     }
   }
 
-  private speakBrowserFallback(clean: string, rate: number): void {
+  private speakBrowserFallback(clean: string): void {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     const utter = new SpeechSynthesisUtterance(clean);
-    utter.rate = Math.max(0.5, Math.min(3, rate));
+    this.usingBrowser = true;
+    utter.rate = this.playbackRate;
     utter.lang = /[\u4e00-\u9fff]/.test(clean) ? 'zh-CN' : 'en-US';
+    if (this.config.browserVoice) {
+      const match = window.speechSynthesis.getVoices().find((v) => v.name === this.config.browserVoice);
+      if (match) utter.voice = match;
+    }
     window.speechSynthesis.speak(utter);
   }
 }

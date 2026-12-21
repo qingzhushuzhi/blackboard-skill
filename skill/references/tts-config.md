@@ -4,7 +4,7 @@ Config file path: `~/.blackboard-skill/tts.json` (override with `BLACKBOARD_SKIL
 Every provider can be switched via CLI (`blackboard-skill tts set ...`) or inside the blackboard's **🔊 Voice** settings drawer.
 
 ## 1. Edge-TTS Neural Voice (`edge`, Built-in Default)
-Zero GPU, zero API key, zero extra install. Uses natural neural voices (`zh-CN-XiaoxiaoNeural`, `zh-CN-YunxiNeural`, `zh-TW-HsiaoChenNeural`, `en-US-AriaNeural`), with automatic fallback to browser Web Speech if offline.
+Online service. Sends narration text to Microsoft and requires no API key. Uses natural neural voices (`zh-CN-XiaoxiaoNeural`, `zh-CN-YunxiNeural`, `zh-TW-HsiaoChenNeural`, `en-US-AriaNeural`), with a browser Web Speech fallback when synthesis fails. Browser voices may also require a network connection.
 ```bash
 blackboard-skill tts set --provider edge --edge-voice auto
 blackboard-skill tts test
@@ -22,7 +22,7 @@ blackboard-skill tts test
   ```bash
   uvx --from mlx-audio mlx_audio.server --port 8880
   ```
-Then point SocraMind Blackboard at it and verify:
+Then point Blackboard Skill at it and verify:
 ```bash
 blackboard-skill tts set --provider kokoro --kokoro-url http://127.0.0.1:8880/v1 --kokoro-voice auto
 blackboard-skill tts test

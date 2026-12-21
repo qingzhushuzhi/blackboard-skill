@@ -116,7 +116,7 @@ export function richHtml(source: string): string {
     if (inMath(at)) { search = at + 6; continue; }
     const id = readGroup(text, at + 5);
     const body = id ? readGroup(text, id.next) : null;
-    if (!id || !body) { search = at + 6; continue; }
+    if (!id || !body || !/^[A-Za-z0-9_-]+$/.test(id.inner)) { search = at + 6; continue; }
     out += plainRich(text.slice(cursor, at));
     out += `<span class="${spanClass(id.inner)}">${richHtml(body.inner)}</span>`;
     cursor = body.next;

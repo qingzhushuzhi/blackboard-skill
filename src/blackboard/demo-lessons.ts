@@ -446,26 +446,27 @@ const fold: Lesson = {
 
 const axis: Lesson = {
   id: 'axis',
-  title: '轴动区间定',
+  title: '二次函数的区间最值',
   problem: '已知函数 $f(x)=x^2-2ax+3$，求 $f(x)$ 在区间 $[0,2]$ 上的最小值。',
   figures: [
     {
       id: 'parab',
       params: [{ id: 'a', value: 1, min: -1, max: 3, label: '参数 a' }],
       objects: [
-        { id: 'ax', kind: 'axes', x: [-2, 5], y: [-5, 6] },
+        { id: 'ax', kind: 'axes', x: [-2, 5], y: [-7, 6], grid: true },
         { id: 'f', kind: 'function', expr: 'x^2 - 2*a*x + 3', label: 'y=f(x)' },
+        { id: 'arc', kind: 'function', expr: 'x^2 - 2*a*x + 3', domain: [0, 2], color: 'blue' },
         { id: 'I0', kind: 'point', at: [0, 0], hidden: true },
         { id: 'I2', kind: 'point', at: [2, 0], hidden: true },
         { id: 'iv', kind: 'segment', a: 'I0', b: 'I2', color: 'yellow' },
-        { id: 'R0', kind: 'point', at: [2, -5], hidden: true },
+        { id: 'R0', kind: 'point', at: [2, -7], hidden: true },
         { id: 'R1', kind: 'point', at: [2, 6], hidden: true },
         { id: 'x2', kind: 'segment', a: 'R0', b: 'R1', dashed: true, color: 'yellow' },
-        { id: 'S0', kind: 'point', at: ['a', -5], hidden: true },
+        { id: 'S0', kind: 'point', at: ['a', -7], hidden: true },
         { id: 'S1', kind: 'point', at: ['a', 6], hidden: true },
         { id: 'sym', kind: 'segment', a: 'S0', b: 'S1', dashed: true, color: 'pink' },
         { id: 'V', kind: 'on_graph', fn: 'f', x: 'a', color: 'pink' },
-        { id: 'Mn', kind: 'on_graph', fn: 'f', x: 'min(max(a, 0), 2)', label: '最低', dir: 'se', color: 'green' },
+        { id: 'Mn', kind: 'on_graph', fn: 'f', x: 'min(max(a, 0), 2)', color: 'green' },
       ],
       initial: ['ax', 'iv', 'x2', 'f'],
     },
@@ -507,8 +508,8 @@ const axis: Lesson = {
       id: 'b4',
       phase: 'teach',
       say: '开口向上，离对称轴越近，函数值越小。[[1]]你来拖一拖 a，看看零到二这一段上的最低点落在哪儿。',
-      actions: [{ at: 1, op: 'fig', figure: 'parab', show: ['Mn'] }],
-      interaction: { kind: 'play', prompt: '拖动 a：区间 [0,2] 上的最低点（绿色）在哪儿？', figure: 'parab', param: 'a' },
+      actions: [{ at: 1, op: 'fig', figure: 'parab', show: ['arc', 'Mn'] }],
+      interaction: { kind: 'play', prompt: '拖动参数 a，观察蓝色曲线段上的最低点（绿色）。', figure: 'parab', param: 'a' },
     },
     {
       id: 'b5',

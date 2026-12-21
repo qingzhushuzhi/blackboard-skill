@@ -141,14 +141,14 @@ function stripUnits(s: string): string {
  * 把一个答案（选项、步骤结果、学生输入）转成 ASCII 表达式。转不了返回 null。
  * 认得：$…$、\frac \dfrac \sqrt[n]、\times \cdot \div、\pi、度数 ^\circ / °、百分号、末尾单位、「x=…」「A. …」前缀。
  */
-export function latexToExpr(raw: string): string | null {
+export function latexToExpr(raw: string, options: { stripUnits?: boolean } = {}): string | null {
   if (raw == null) return null;
   let s = String(raw).trim();
   if (!s) return null;
   s = s.replace(/^[(（]?[A-H][)）.．、:：]\s*(?=\S)/, '');
   s = s.replace(/\$/g, '').replace(/\\[,;:! ]/g, ' ').replace(/~/g, ' ').trim();
   s = s.replace(/\^\s*\{\s*\\circ\s*\}|\^\s*\\circ|°|\\degree/g, '');
-  s = stripUnits(s);
+  if (options.stripUnits !== false) s = stripUnits(s);
   s = s.replace(/[（]/g, '(').replace(/[）]/g, ')').replace(/[−–—]/g, '-').replace(/[×·]/g, '*').replace(/÷/g, '/');
   s = s.replace(/\\?%$/, '/100');
   let expr: string;

@@ -577,7 +577,7 @@ function repairInteraction(raw: unknown, say: string, actions: BoardAction[], ct
       const answer = typeof i.answer === 'number' ? i.answer : -1;
       const step = str(i.step);
       const values = stepValues(ctx, step);
-      if (options.length < 2 || answer < 0 || answer >= options.length) {
+      if (options.length < 2 || !Number.isInteger(answer) || answer < 0 || answer >= options.length) {
         notes.push('选择题的选项或答案不完整，改为想一想');
         return predictOf(prompt, say);
       }

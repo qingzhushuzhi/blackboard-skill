@@ -6,26 +6,23 @@ A payload passed to `blackboard-skill check` or `serve` is either a `Lesson` obj
 
 ```json
 {
-  "problem": "Original problem statement with $LaTeX$",
   "steps": [
     {
       "id": "s1",
       "claim": "Express the sum of interior angles",
-      "basis": "Triangle angle sum theorem",
+      "why": "Triangle angle sum theorem",
       "results": { "angleC": "180 - 32 - 90" }
     }
   ],
   "checks": [
     { "left": "180 - 32 - 90", "right": "58" }
   ],
-  "answer": { "value": "58", "text": "$58^\\circ$", "unit": "°" },
-  "insight": "Use right-angle complement directly",
-  "pitfall": "Forgetting to subtract 90 degrees",
-  "difficulty": "easy"
+  "answer": { "value": "58", "text": "$58^\\circ$" }
 }
 ```
 
-- `results` values and `checks` (`left`, `right`) must be plain ASCII math expressions (e.g. `sqrt(2)/2`, `pi/3`, `2*x + 1`), verified deterministically by the CAS engine.
+- Write `results` values and both sides of each check as strings containing plain math expressions (e.g. `sqrt(2)/2`, `pi/3`, `2*x + 1`). Include at least one check. The CLI computes verification locally using numerical evaluation with fixed samples for variables. Omit `verified`.
+- For a multiple-choice problem with lettered options, set `answer.option` to the correct letter.
 - `answer.value` must appear in at least one step's `results`.
 
 ## 2. `Lesson`
@@ -79,8 +76,9 @@ A payload passed to `blackboard-skill check` or `serve` is either a `Lesson` obj
 - `{ "kind": "none" }` — auto-advances to next beat
 - `{ "kind": "check" }` — "Got it / Replay / Ask"
 - `{ "kind": "predict", "prompt": "..." }` — student thinks or types an idea before reveal
-- `{ "kind": "choice", "prompt": "...", "options": ["..."], "answer": 0, "feedback": ["..."], "unsure": "..." }`
-- `{ "kind": "judge", "prompt": "...", "answer": true, "feedback": { "right": "...", "wrong": "..." } }`
-- `{ "kind": "input", "prompt": "...", "value": "58", "unit": "°", "feedback": { "right": "...", "wrong": "..." } }` (CAS equivalence checked locally!)
+- `{ "kind": "choice", "step": "s1", "prompt": "Find the missing angle.", "options": ["$58^\\circ$", "$68^\\circ$"], "answer": 0, "feedback": ["Correct.", "Try subtracting from ninety."] }`
+- `{ "kind": "input", "step": "s1", "prompt": "Find the missing angle.", "value": "58", "unit": "°", "feedback": { "right": "Correct.", "wrong": "Try subtracting from ninety." } }`
 - `{ "kind": "play", "prompt": "...", "figure": "fig1", "param": "t" }` — student drags parameter slider
 - `{ "kind": "end" }` — final beat of the lesson
+
+Choice indices start at zero. The correct option or input value must match a result in the math plan. Graded questions without a verifiable result become `predict`, as do generated `judge` questions. Check `repairNotes` for details. The server numbers full-lesson beats in playback order (`b1`, `b2`, …). Use the IDs from the running lesson for follow-ups.

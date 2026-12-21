@@ -1,7 +1,7 @@
 import { cp, mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { packageRoot } from './paths.ts';
 
 export type SkillHost = 'claude' | 'agents' | 'workbuddy' | 'cursor';
 
@@ -17,9 +17,7 @@ export interface InstallSkillResult {
 }
 
 export function defaultSkillSrcDir(): string {
-  const here = fileURLToPath(new URL('.', import.meta.url));
-  if (here.includes('/dist/cli/')) return join(here, '..', '..', '..', 'skill');
-  return join(here, '..', 'skill');
+  return join(packageRoot, 'skill');
 }
 
 async function exists(path: string): Promise<boolean> {

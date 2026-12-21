@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import 'katex/dist/katex.min.css';
 import './blackboard/blackboard.css';
 import './app.css';
 import ClassroomPlayer, { type SpeechCue } from './blackboard/ClassroomPlayer.tsx';
 import { DEMO_LESSONS } from './blackboard/demo-lessons.ts';
 import type { Lesson } from './blackboard/types.ts';
-import { detectLocale, STRINGS, type Locale } from './i18n.ts';
+import Icon from './Icon.tsx';
+import { detectLocale, PLAYER, STRINGS, type Locale } from './i18n.ts';
 import { LocalTtsDriver, type PublicTtsConfig, type TtsProvider } from './tts-client.ts';
 
 const FALLBACK_TTS: PublicTtsConfig = {
@@ -27,10 +28,15 @@ export default function App() {
   );
   const [jumpTo, setJumpTo] = useState<{ beatId: string; nonce: number } | null>(null);
   const [connected, setConnected] = useState(false);
-  const [locale, setLocale] = useState<Locale>(() => detectLocale(DEMO_LESSONS[0].problem));
+  const [preferredLocale, setLocale] = useState<Locale | null>(null);
+  const locale = preferredLocale ?? detectLocale(lesson.problem || lesson.title);
+  const [port, setPort] = useState(4321);
+  const [playerKey, setPlayerKey] = useState(0);
+  const drawer = useRef<HTMLDialogElement>(null);
   const [ttsConfig, setTtsConfig] = useState<PublicTtsConfig>(FALLBACK_TTS);
   const [showTts, setShowTts] = useState(false);
   const [ttsSaved, setTtsSaved] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   // Editable form state for TTS drawer
   const [draftProvider, setDraftProvider] = useState<TtsProvider>('edge');
@@ -67,24 +73,45 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
+  useEffect(() => {
+    const el = drawer.current;
+    if (!showTts || !el) return;
+    setSaveFailed(false);
+    setTtsSaved(false);
+    el.showModal();
+    return () => el.close();
+  }, [showTts]);
+
+  useEffect(() => {
     let active = true;
+    let revision = 0;
+    const updateLesson = (data: { lesson: Lesson; revision: number; jumpTo?: { beatId: string; nonce: number } | null }) => {
+      revision = data.revision;
+      setLesson(data.lesson);
+      setJumpTo(data.jumpTo ?? null);
+      // Full replacements may reuse the same lesson ID. Insertions keep player preferences.
+      if (!data.jumpTo) setPlayerKey((key) => key + 1);
+    };
+    const updateVoice = (cfg: PublicTtsConfig) => {
+      setTtsConfig(cfg);
+      ttsDriverRef.current?.setConfig(cfg);
+      syncDraft(cfg);
+    };
     const load = async () => {
+      const before = revision;
       try {
         const res = await fetch('/api/state');
         if (!res.ok) return;
         const data = await res.json();
         if (!active) return;
-        if (data.lesson) {
-          setLesson(data.lesson);
-          setLocale(detectLocale(data.lesson.problem || data.lesson.title));
-        }
+        if (data.port) setPort(data.port);
+        if (data.tts) updateVoice(data.tts);
+        if (before !== revision) return; // A newer event arrived while fetching.
+        if (data.lesson && data.revision !== revision) updateLesson(data);
         if (Array.isArray(data.lessons)) setLessonList(data.lessons);
-        if (data.jumpTo) setJumpTo(data.jumpTo);
-        if (data.tts) {
-          setTtsConfig(data.tts);
-          ttsDriverRef.current?.setConfig(data.tts);
-          syncDraft(data.tts);
-        }
       } catch {
         // Standalone Vite preview without backend server falls back to demos.
       }
@@ -94,27 +121,21 @@ export default function App() {
     let es: EventSource | null = null;
     try {
       es = new EventSource('/api/events');
-      es.addEventListener('ready', () => setConnected(true));
+      es.addEventListener('ready', (ev) => {
+        setConnected(true);
+        const server = JSON.parse((ev as MessageEvent).data);
+        if (revision !== server.revision) void load();
+      });
       es.addEventListener('lesson', (ev) => {
         const data = JSON.parse((ev as MessageEvent).data);
-        if (data.lesson) {
-          setLesson(data.lesson);
-          setLocale(detectLocale(data.lesson.problem || data.lesson.title));
-          setLessonList((prev) => {
-            if (prev.some((x) => x.id === data.lesson.id)) return prev;
-            return [{ id: data.lesson.id, title: data.lesson.title }, ...prev];
-          });
-        }
-        if (data.jumpTo) {
-          setJumpTo(data.jumpTo);
-        }
+        if (!data.lesson || data.revision === revision) return;
+        updateLesson(data);
+        const { id, title } = data.lesson;
+        setLessonList((prev) => prev.some((l) => l.id === id)
+          ? prev.map((l) => l.id === id ? { id, title } : l)
+          : [{ id, title }, ...prev]);
       });
-      es.addEventListener('tts_config', (ev) => {
-        const cfg = JSON.parse((ev as MessageEvent).data) as PublicTtsConfig;
-        setTtsConfig(cfg);
-        ttsDriverRef.current?.setConfig(cfg);
-        syncDraft(cfg);
-      });
+      es.addEventListener('tts_config', (ev) => updateVoice(JSON.parse((ev as MessageEvent).data)));
       es.onerror = () => setConnected(false);
     } catch {
       setConnected(false);
@@ -138,7 +159,11 @@ export default function App() {
       }).catch(() => undefined);
     } else {
       const found = DEMO_LESSONS.find((l) => l.id === id);
-      if (found) setLesson(found);
+      if (found) {
+        setLesson(found);
+        setJumpTo(null);
+        setPlayerKey((key) => key + 1);
+      }
     }
   };
 
@@ -147,6 +172,8 @@ export default function App() {
   }, []);
 
   const handleSaveTts = async () => {
+    setTtsSaved(false);
+    setSaveFailed(false);
     const patch = {
       provider: draftProvider,
       rate: draftRate,
@@ -174,67 +201,67 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
-      if (res.ok) {
-        const saved = (await res.json()) as PublicTtsConfig;
-        setTtsConfig(saved);
-        ttsDriverRef.current?.setConfig(saved);
-        setDraftOpenaiKey('');
-        setDraftVolcKey('');
-        setTtsSaved(true);
-        setTimeout(() => setTtsSaved(false), 2500);
-      }
+      if (!res.ok) throw new Error('Could not save voice settings');
+      const saved = (await res.json()) as PublicTtsConfig;
+      setTtsConfig(saved);
+      ttsDriverRef.current?.setConfig(saved);
+      setDraftOpenaiKey('');
+      setDraftVolcKey('');
+      setTtsSaved(true);
+      setTimeout(() => setTtsSaved(false), 2500);
     } catch {
-      const localCfg: PublicTtsConfig = { ...ttsConfig, provider: draftProvider, rate: draftRate };
-      setTtsConfig(localCfg);
-      ttsDriverRef.current?.setConfig(localCfg);
+      setSaveFailed(true);
     }
   };
 
   const handleTestVoice = () => {
     const sample = locale === 'en'
-      ? 'Welcome to SocraMind Blackboard. Let us work through this step by step.'
+      ? 'Welcome to Blackboard Skill. Let us work through this step by step.'
       : locale === 'zh-TW'
         ? '歡迎來到黑板課堂，我們一步一步把這道題講透。'
         : '欢迎来到黑板课堂，我们一步一步把这道题讲透。';
-    void ttsDriverRef.current?.speakText(sample, draftRate);
+    ttsDriverRef.current?.stop();
+    void ttsDriverRef.current?.speakText(sample, ttsConfig.rate);
   };
 
-  const playerKey = useMemo(() => lesson.id, [lesson.id]);
+  const ui = PLAYER[locale];
+  const muted = ttsConfig.provider === 'off';
+  const status = connected ? t.liveConnected : t.liveOffline;
 
   return (
     <div className="sm-shell">
       <header className="sm-topbar">
         <div className="sm-brand">
-          <span className={`sm-dot${connected ? ' is-live' : ''}`} />
-          <span>{t.brand}</span>
-          <span className="sm-hint">({connected ? t.liveConnected : t.liveOffline})</span>
+          <Icon name="board" size={24} />
+          {t.brand}
         </div>
+        <label className="sm-picker sm-lesson">
+          <Icon name="book" size={17} />
+          <select className="sm-select" value={lesson.id} aria-label={ui.lesson}
+            onChange={(e) => void handleSelectLesson(e.target.value)}>
+            {lessonList.map((item) => (
+              <option key={item.id} value={item.id}>{item.title}</option>
+            ))}
+          </select>
+          <Icon name="down" size={16} />
+        </label>
 
-        <select
-          className="sm-select"
-          value={lesson.id}
-          onChange={(e) => void handleSelectLesson(e.target.value)}
-        >
-          {lessonList.map((item) => (
-            <option key={item.id} value={item.id}>{item.title}</option>
-          ))}
-        </select>
-
-        <div className="sm-spacer" />
-
-        <select
-          className="sm-select"
-          value={locale}
-          onChange={(e) => setLocale(e.target.value as Locale)}
-          aria-label="Language"
-        >
-          <option value="zh-CN">简体中文</option>
-          <option value="zh-TW">繁體中文</option>
-          <option value="en">English</option>
-        </select>
-
-        <button type="button" className="sm-btn" onClick={() => setShowTts(true)}>
-          🔊 {t.voiceSettings}: {ttsConfig.provider}
+        <div className="sm-status" title={status}>
+          <span className={`sm-dot${connected ? ' is-live' : ''}`} />
+          <span>{status}</span>
+        </div>
+        <label className="sm-picker sm-locale">
+          <Icon name="globe" size={16} />
+          <select className="sm-select" value={locale} onChange={(e) => setLocale(e.target.value as Locale)} aria-label="Language">
+            <option value="zh-CN">简体中文</option>
+            <option value="zh-TW">繁體中文</option>
+            <option value="en">English</option>
+          </select>
+          <Icon name="down" size={15} />
+        </label>
+        <button type="button" className="sm-btn sm-voice" title={t.voiceSettings} onClick={() => setShowTts(true)}>
+          <Icon name={muted ? 'mute' : 'sound'} size={17} />
+          {muted ? ui.muted : t.voiceSettings}
         </button>
       </header>
 
@@ -242,15 +269,19 @@ export default function App() {
         <ClassroomPlayer
           key={playerKey}
           lesson={lesson}
+          port={port}
+          locale={locale}
+          active={!showTts}
           jumpTo={jumpTo}
           onSpeech={handleSpeech}
         />
       </main>
 
       {showTts && (
-        <div className="sm-drawer-backdrop" onClick={() => setShowTts(false)}>
-          <div className="sm-drawer" onClick={(e) => e.stopPropagation()}>
-            <h3>🔊 {t.voiceSettings}</h3>
+        <dialog className="sm-drawer" ref={drawer} onCancel={() => setShowTts(false)} aria-label={t.voiceSettings}
+          onClick={(e) => { if (e.target === e.currentTarget) setShowTts(false); }}>
+          <div className="sm-drawer-body">
+            <h3><Icon name="sound" />{t.voiceSettings}</h3>
             <label className="sm-field">
               <span>{t.voiceProvider}</span>
               <select value={draftProvider} onChange={(e) => setDraftProvider(e.target.value as TtsProvider)}>
@@ -371,16 +402,17 @@ export default function App() {
               <button type="button" className="sm-btn is-primary" onClick={() => void handleSaveTts()}>
                 {t.save}
               </button>
-              <button type="button" className="sm-btn" onClick={handleTestVoice}>
+              <button type="button" className="sm-btn" disabled={muted} onClick={handleTestVoice}>
                 {t.testVoice}
               </button>
               <button type="button" className="sm-btn" onClick={() => setShowTts(false)}>
                 {t.close}
               </button>
             </div>
+            {saveFailed && <p role="alert">{t.saveFailed}</p>}
             {ttsSaved && <p className="sm-hint">✓ {t.saved}</p>}
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

@@ -6,6 +6,9 @@ export default defineConfig({
   build: {
     outDir: 'dist/web',
     emptyOutDir: true,
+    rollupOptions: {
+      output: { manualChunks: { katex: ['katex'] } },
+    },
   },
   server: {
     port: 5179,

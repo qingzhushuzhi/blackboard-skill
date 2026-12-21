@@ -1,6 +1,4 @@
 // 课堂播放器：时钟、互动、翻页与镜头。黑板内容一律由 snapshotAt(plan, cursor) 算出。
-// 还没有语音：按每秒 4.5 字估算讲稿时长，字幕随之染色（docs/blackboard-classroom.md §3.5）。
-// 课可以边生成边播（live）：讲到还没到的拍就停下来等，新拍一到接着讲。
 import {
   useCallback,
   useEffect,
@@ -12,12 +10,19 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from 'react';
-import { equivalent } from '../lib/algebra-check.ts';
+import Icon from '../Icon.tsx';
+import { PLAYER, STRINGS, type Locale } from '../i18n.ts';
+import { followUpPrompt, type FollowUp } from './follow-up.ts';
 import { BoardView, type Camera } from './BoardView.tsx';
 import { figureAspect } from './figure.ts';
 import { partOfHeading } from './parts.ts';
-import { isAcknowledgement } from './student-input.ts';
-export type ContinueMode = 'ask' | 'idea' | 'wrong' | 'stuck';
+import { checkInput, isAcknowledgement } from './student-input.ts';
+
+import { COLUMN_W, figureMeasure, layoutBoard, type BoardLayout, type Measure } from './layout.ts';
+import { richHtml } from './rich.ts';
+import { planLesson, snapshotAt, type Cursor, type LessonPlan } from './snapshot.ts';
+import { asideDuration, estimateCharTimes, spokenCharsAt } from './timeline.ts';
+import type { AnyItem, Interaction, Lesson } from './types.ts';
 
 export interface SpeechCue {
   key: string;
@@ -25,11 +30,6 @@ export interface SpeechCue {
   rate: number;
   playing: boolean;
 }
-import { COLUMN_W, figureMeasure, layoutBoard, PAGE_H, PAGE_W, type BoardLayout, type Measure } from './layout.ts';
-import { richHtml } from './rich.ts';
-import { planLesson, snapshotAt, type Cursor, type LessonPlan } from './snapshot.ts';
-import { asideDuration, estimateCharTimes, spokenCharsAt } from './timeline.ts';
-import type { AnyItem, Interaction, Lesson, Target } from './types.ts';
 
 /** buffering：这一拍讲完了，下一拍还没生成出来。 */
 type Mode = 'idle' | 'playing' | 'waiting' | 'aside' | 'buffering' | 'ended';
@@ -45,6 +45,7 @@ interface Aside {
 
 interface PlayerState {
   cursor: Cursor;
+  replay: number;
   mode: Mode;
   paused: boolean;
   aside: Aside | null;
@@ -66,6 +67,7 @@ type PlayerAction =
 
 const INITIAL: PlayerState = {
   cursor: { beat: 0, t: 0 },
+  replay: 0,
   mode: 'idle',
   paused: false,
   aside: null,
@@ -93,10 +95,10 @@ function makeReducer(plan: LessonPlan, pending: boolean, hold: boolean) {
       case 'restart':
         return { ...INITIAL, mode: 'playing' };
       case 'replay':
-        return { ...s, cursor: { ...s.cursor, t: 0 }, mode: 'playing', aside: null, paused: false };
+        return { ...s, replay: s.replay + 1, cursor: { ...s.cursor, t: 0 }, mode: 'playing', aside: null, paused: false };
       case 'jump': {
         const beat = Math.max(0, Math.min(beats.length - 1, action.beat));
-        return { ...s, cursor: { beat, t: 0 }, mode: 'playing', aside: null, liveParam: null, paused: false };
+        return { ...s, replay: s.replay + 1, cursor: { beat, t: 0 }, mode: 'playing', aside: null, liveParam: null, paused: false };
       }
       case 'next':
         return advance(s);
@@ -138,15 +140,8 @@ function makeReducer(plan: LessonPlan, pending: boolean, hold: boolean) {
   };
 }
 
-const CHECK_PROMPTS = ['到这里，跟上了吗？', '这一步清楚吗？', '能跟上吗？'];
-const ANSWERING_KINDS: ReadonlySet<Interaction['kind']> = new Set(['choice', 'judge', 'input', 'predict', 'play']);
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2, 3];
-const THEMES = [
-  { id: 'board', label: '黑板' },
-  { id: 'dim', label: '柔和' },
-  { id: 'light', label: '浅色' },
-] as const;
-type ThemeId = (typeof THEMES)[number]['id'];
+const THEMES = ['board', 'dim', 'light'] as const;
 
 function Rich({ text, className }: { text: string; className?: string }) {
   const html = useMemo(() => richHtml(text), [text]);
@@ -205,19 +200,6 @@ function Measurer({ items, onMeasured }: { items: AnyItem[]; onMeasured: (m: Mea
   );
 }
 
-function checkInput(raw: string, interaction: Extract<Interaction, { kind: 'input' }>): boolean {
-  const cleaned = raw
-    .replace(interaction.unit ?? '\u0000', '')
-    .replace(/[^\d.+\-*/^()a-zA-Z]/g, '');
-  if (!cleaned) return false;
-  try {
-    const result = equivalent(cleaned, interaction.value);
-    return result.equivalent && !result.error;
-  } catch {
-    return false;
-  }
-}
-
 export interface LiveStatus {
   /** 课已经生成完。 */
   complete: boolean;
@@ -231,21 +213,12 @@ export interface LiveStatus {
 export const ENHANCE_HOLD_MS = 6_000;
 const HELD_PHASES: ReadonlySet<string> = new Set(['teach', 'wrap']);
 
-/** 举手提问：回答的几拍插在 after 之后；回答的第一拍到了，调用方用 jumpTo 让播放器跳过去。 */
-export interface AskRequest {
-  question: string;
-  about?: Target;
-  after: string;
-  /** idea：「想一想」里写下的思路；wrong：答错了；stuck：没思路（回应都插在这一拍之后，然后接着讲）。 */
-  mode?: ContinueMode;
-  answer?: { given: string; attempt?: number };
-}
-
 export default function ClassroomPlayer({
   lesson,
   autoplay = false,
   live,
-  onAsk,
+  locale = 'zh-CN',
+  port = 4321,
   jumpTo,
   onEnd,
   onReach,
@@ -255,8 +228,8 @@ export default function ClassroomPlayer({
   lesson: Lesson;
   autoplay?: boolean;
   live?: LiveStatus;
-  /** 返回插进来的拍数（0：老师没有要补的，照常往下讲）。 */
-  onAsk?: (request: AskRequest) => Promise<number | void>;
+  locale?: Locale;
+  port?: number;
   jumpTo?: { beatId: string; nonce: number } | null;
   /** 讲到最后一拍（end）时调用一次。 */
   onEnd?: () => void;
@@ -267,6 +240,7 @@ export default function ClassroomPlayer({
   /** false 时时钟停走（课堂被收起、切回对话时）。 */
   active?: boolean;
 }) {
+  const ui = PLAYER[locale];
   // 先按书写顺序排版，再带上页码重排时间轴（翻页、回看前页都要留时间）。
   const basePlan = useMemo(() => planLesson(lesson), [lesson]);
   const pending = !!live && !live.complete;
@@ -279,13 +253,24 @@ export default function ClassroomPlayer({
   // 第一次量完才排版；之后新来的项在量好之前先按默认尺寸占位（它们通常还没讲到）。
   const measures = Object.keys(measured).length ? measured : null;
   const [speed, setSpeed] = useState(1);
-  const [theme, setTheme] = useState<ThemeId>('board');
+  const [theme, setTheme] = useState(0);
   const [userPage, setUserPage] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ cx: PAGE_W / 2, cy: PAGE_H / 2 });
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const media = useMemo(() => window.matchMedia('(max-width: 680px) and (orientation: portrait)'), []);
+  const [portrait, setPortrait] = useState(media.matches);
+  useEffect(() => {
+    const resize = () => {
+      setPortrait(media.matches);
+      setUserPage(null);
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    };
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, [media]);
   const [dragging, setDragging] = useState(false);
-  const [ask, setAsk] = useState<{ about?: string; reply?: string; busy?: boolean } | null>(null);
-  const [inputValue, setInputValue] = useState('');
+  const [ask, setAsk] = useState<FollowUp | null>(null);
   const noise = useMemo(makeNoise, []);
 
   const layout: BoardLayout | null = useMemo(() => {
@@ -294,8 +279,8 @@ export default function ClassroomPlayer({
     for (const item of basePlan.items) {
       if (item.kind === 'figure') all[item.id] = figureMeasure(figureAspect(basePlan.figures[item.figure]), item.size);
     }
-    return layoutBoard(basePlan.items, all);
-  }, [measures, basePlan]);
+    return layoutBoard(basePlan.items, all, portrait);
+  }, [measures, basePlan, portrait]);
   const plan = useMemo(
     () => (layout ? planLesson(lesson, (id) => layout.boxes[id]?.page) : basePlan),
     [basePlan, layout, lesson],
@@ -345,7 +330,7 @@ export default function ClassroomPlayer({
     setAsk(null);
     setUserPage(null);
     setZoom(1);
-    setPan({ cx: PAGE_W / 2, cy: PAGE_H / 2 });
+    setPan({ x: 0, y: 0 });
     dispatch({ type: 'jump', beat: index });
   }, [jumpTo]);
 
@@ -372,7 +357,7 @@ export default function ClassroomPlayer({
   const onSpeechRef = useRef(onSpeech);
   onSpeechRef.current = onSpeech;
   const speechKey = state.mode === 'playing' && beat && timeline
-    ? `${lesson.id}:${beat.id}`
+    ? `${lesson.id}:${beat.id}:${state.replay}`
     : state.mode === 'aside' && state.aside
       ? `${lesson.id}:${beat?.id ?? state.cursor.beat}:aside:${state.aside.text}`
       : '';
@@ -395,7 +380,7 @@ export default function ClassroomPlayer({
     : 1;
   const viewPage = Math.min(userPage ?? teacherPage, writtenPages - 1);
   const following = userPage === null && zoom === 1;
-  const camera: Camera = { page: viewPage, zoom, cx: zoom === 1 ? PAGE_W / 2 : pan.cx, cy: zoom === 1 ? PAGE_H / 2 : pan.cy };
+  const camera: Camera = { page: viewPage, zoom, cx: (layout?.width ?? 0) / 2 + pan.x, cy: (layout?.height ?? 0) / 2 + pan.y };
 
   const goPage = (page: number) => {
     const next = Math.max(0, Math.min(writtenPages - 1, page));
@@ -404,24 +389,36 @@ export default function ClassroomPlayer({
   const follow = () => {
     setUserPage(null);
     setZoom(1);
-    setPan({ cx: PAGE_W / 2, cy: PAGE_H / 2 });
+    setPan({ x: 0, y: 0 });
   };
   const changeZoom = (delta: number) => {
-    setZoom((z) => {
-      const next = Math.max(1, Math.min(2.5, Math.round((z + delta) * 100) / 100));
-      if (next === 1) setPan({ cx: PAGE_W / 2, cy: PAGE_H / 2 });
-      return next;
-    });
+    const next = Math.max(1, Math.min(2.5, Math.round((zoom + delta) * 100) / 100));
+    if (next === 1) setPan({ x: 0, y: 0 });
+    setZoom(next);
+  };
+
+  const waiting = state.mode === 'waiting';
+  const togglePlayback = () => {
+    if (waiting) return;
+    if (ended) { follow(); dispatch({ type: 'restart' }); }
+    else if (state.mode === 'idle') dispatch({ type: 'start' });
+    else dispatch({ type: 'pause' });
+  };
+  const playLabel = state.mode === 'idle' ? ui.begin : ended ? ui.restart : state.paused || waiting ? ui.resume : ui.pause;
+  const jump = (index: number) => {
+    follow();
+    dispatch({ type: 'jump', beat: index });
   };
 
   // 键盘：上下翻页，空格暂停。处理函数每帧都会变，监听只挂一次。
   const onKey = useRef<(e: KeyboardEvent) => void>(() => undefined);
   onKey.current = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement | null;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+    if (ask || target?.closest('input, textarea, select, [contenteditable], dialog')) return;
+    if (e.key === ' ' && target?.closest('button')?.matches(':focus-visible')) return;
     if (e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); goPage(viewPage + 1); }
     if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); goPage(viewPage - 1); }
-    if (e.key === ' ') { e.preventDefault(); dispatch({ type: 'pause' }); }
+    if (e.key === ' ' && !e.repeat) { e.preventDefault(); togglePlayback(); }
   };
   useEffect(() => {
     if (!active) return;
@@ -445,19 +442,24 @@ export default function ClassroomPlayer({
       wheel.current = { acc: 0, until: now + 650 };
     }
   };
-  const drag = useRef<{ x: number; y: number; cx: number; cy: number; moved: boolean } | null>(null);
+  const drag = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
+  const moved = useRef(false);
   const onPointerDown = (e: ReactPointerEvent) => {
+    moved.current = false;
     if ((e.target as HTMLElement).closest('button, input, textarea')) return;
-    drag.current = { x: e.clientX, y: e.clientY, cx: camera.cx, cy: camera.cy, moved: false };
+    drag.current = { x: e.clientX, y: e.clientY, cx: pan.x, cy: pan.y };
   };
   const onPointerMove = (e: ReactPointerEvent) => {
     const d = drag.current;
-    if (!d || zoom === 1) return;
-    const k = (e.currentTarget as HTMLElement).clientWidth / PAGE_W / zoom || 1;
-    d.moved = true;
+    if (!d) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) moved.current = true;
+    if (zoom === 1 || !moved.current) return;
+    if (!layout) return;
+    const stage = e.currentTarget;
+    const k = Math.min(stage.clientWidth / layout.width, stage.clientHeight / layout.height) * 0.94 * zoom || 1;
     setDragging(true);
     setUserPage(viewPage);
-    setPan({ cx: d.cx - (e.clientX - d.x) / k, cy: d.cy - (e.clientY - d.y) / k });
+    setPan({ x: d.cx - (e.clientX - d.x) / k, y: d.cy - (e.clientY - d.y) / k });
   };
   const onPointerUp = (e: ReactPointerEvent) => {
     const d = drag.current;
@@ -468,37 +470,11 @@ export default function ClassroomPlayer({
     if (Math.abs(dy) > 70) goPage(viewPage + (dy < 0 ? 1 : -1));
   };
 
-  // 答错、不会：把作答交给老师，诊断错因、必要时补前置知识再问一次（同一步第二次答错就讲透）；
-  // 「想一想」没思路：老师给一个台阶。回应插在这一拍之后；没接模型或失败就照常往下讲。
-  const misses = useRef<Record<string, number>>({});
-  const answer = (a: Answer, feedback?: { text: string; tone: Aside['tone'] }, given?: string) => {
-    dispatch({ type: 'answer', answer: a, feedback });
-    const i = beat.interaction;
-    if (!onAsk) return;
-    if (i.kind === 'predict' && a === 'unsure') {
-      void onAsk({ question: '没思路', after: beat.id, mode: 'stuck' }).catch(() => undefined);
-      return;
-    }
-    if (i.kind !== 'choice' && i.kind !== 'input') return;
-    const wrong = a === 'unsure' || (i.kind === 'choice' && typeof a === 'number' && a !== i.answer) || (i.kind === 'input' && feedback?.tone === 'wrong');
-    if (!wrong) return;
-    const said = a === 'unsure' ? '不会' : i.kind === 'choice' && typeof a === 'number' ? i.options[a] : given ?? '';
-    const key = i.step ?? beat.id;
-    const attempt = (misses.current[key] = (misses.current[key] ?? 0) + 1);
-    void onAsk({ question: `答错：${said}`, after: beat.id, mode: 'wrong', answer: { given: said, attempt } }).catch(() => undefined);
-  };
-  // 「想一想」里写下的想法交给老师：回应插在这一拍之后，到了就跳过去；没接模型或失败就照常往下讲。
-  const shareIdea = async (text: string) => {
-    if (!onAsk || isAcknowledgement(text)) {
-      answer('done');
-      return;
-    }
-    try {
-      const added = await onAsk({ question: text, after: beat.id, mode: 'idea' });
-      if (added === 0) answer('done');
-    } catch {
-      answer('done', { text: '想法没送到老师那里，我们接着往下讲。', tone: 'info' });
-    }
+  const answer = (answer: Answer, feedback?: { text: string; tone: Aside['tone'] }) =>
+    dispatch({ type: 'answer', answer, feedback });
+  const shareIdea = (text: string) => {
+    if (isAcknowledgement(text)) answer('done');
+    else setAsk({ idea: text });
   };
   const part = useMemo(() => {
     let current: string | null = null;
@@ -508,7 +484,8 @@ export default function ClassroomPlayer({
     return current;
   }, [lesson.beats, state.cursor.beat]);
   const interaction = beat.interaction;
-  const answered = state.answers[beat.id];
+  // A revisited question must accept another answer. Only lock during feedback.
+  const answered = state.mode === 'aside' ? state.answers[beat.id] : undefined;
   const showCard = state.mode === 'waiting' || (state.mode === 'aside' && state.aside?.beat === state.cursor.beat) || state.mode === 'ended';
 
   const subBoxRef = useRef<HTMLDivElement>(null);
@@ -516,7 +493,7 @@ export default function ClassroomPlayer({
   const subtitle = state.mode === 'aside' && state.aside
     ? { text: state.aside.text, spoken: spokenCharsAt(estimateCharTimes(state.aside.text), state.aside.t), tone: state.aside.tone }
     : state.mode === 'buffering'
-      ? { text: live?.status ?? '老师在想下一步怎么讲…', spoken: 0, tone: 'wait' as const }
+      ? { text: live?.status ?? ui.thinking, spoken: 0, tone: 'wait' as const }
       : { text: timeline.spoken.text, spoken: spokenCharsAt(timeline.charTimes, state.cursor.t), tone: 'info' as const };
 
   // Keep the currently spoken words inside the 2-line subtitle window.
@@ -530,7 +507,7 @@ export default function ClassroomPlayer({
   }, [subtitle.text, subtitle.spoken]);
 
   return (
-    <div className="bb-root" data-theme={theme} style={{ ['--bb-noise' as string]: noise ? `url(${noise})` : 'none' }}>
+    <div className="bb-root" data-theme={THEMES[theme]} style={{ ['--bb-noise' as string]: noise ? `url(${noise})` : 'none' }}>
       <div
         className="bb-main"
         onWheel={onWheel}
@@ -547,38 +524,41 @@ export default function ClassroomPlayer({
             camera={camera}
             visiblePages={writtenPages}
             dragging={dragging}
-            onItemClick={onAsk ? (id) => { if (!drag.current?.moved) setAsk({ about: id }); } : undefined}
+            onItemClick={(id) => {
+              if (!moved.current) setAsk({ about: plan.items.find((item) => item.id === id) });
+            }}
           />
         ) : (
-          <div className="bb-loading">正在摆好黑板…</div>
+          <div className="bb-loading">{ui.loading}</div>
         )}
 
-        <nav className="bb-rail" aria-label="黑板页">
+        {writtenPages > 1 && <nav className="bb-rail" aria-label={ui.page}>
           {Array.from({ length: writtenPages }, (_, page) => (
             <button
               key={page}
               type="button"
               className={`bb-rail-dot${page === viewPage ? ' is-view' : ''}${page === teacherPage ? ' is-teacher' : ''}`}
-              title={`第 ${page + 1} 页${page === teacherPage ? '（老师在这里）' : ''}`}
+              title={`${ui.page} ${page + 1}`}
               onClick={() => goPage(page)}
             />
           ))}
-        </nav>
+        </nav>}
 
         {!following && state.mode !== 'idle' && (
-          <button type="button" className="bb-follow" onClick={follow}>回到老师 ↩</button>
+          <button type="button" className="bb-follow" onClick={follow}>{ui.follow} ↩</button>
         )}
 
         {state.mode === 'idle' && layout && (
           <div className="bb-start">
             <div className="bb-start-title">{lesson.title}</div>
-            <button type="button" onClick={() => dispatch({ type: 'start' })}>▶ 开始上课</button>
-            <div className="bb-start-hint">滚轮 / 上下滑动翻页 · 空格暂停 · 点黑板上的任意一处可以提问</div>
+            <Rich className="bb-start-problem" text={lesson.problem} />
+            <button type="button" onClick={togglePlayback}><Icon name="play" />{ui.begin}</button>
+            <div className="bb-start-hint">{ui.hint}</div>
           </div>
         )}
       </div>
 
-      <div className="bb-dock">
+      <div className={`bb-dock${state.mode === 'idle' ? ' is-idle' : ''}`}>
         <div className="bb-card-slot">
         {showCard && (
           <InteractionCard
@@ -588,12 +568,11 @@ export default function ClassroomPlayer({
             answered={answered}
             liveParam={state.liveParam ?? snapshot.figures[interaction.kind === 'play' ? interaction.figure : '']?.params[interaction.kind === 'play' ? interaction.param : ''] ?? 0}
             plan={plan}
-            inputValue={inputValue}
-            setInputValue={setInputValue}
+            ui={ui}
             onAnswer={answer}
             onIdea={shareIdea}
             onAgain={() => dispatch({ type: 'replay' })}
-            onAsk={onAsk ? () => setAsk({}) : undefined}
+            onAsk={() => setAsk({})}
             onLiveParam={(value) => dispatch({ type: 'live_param', value })}
             onRestart={() => { follow(); dispatch({ type: 'restart' }); }}
           />
@@ -606,62 +585,50 @@ export default function ClassroomPlayer({
           <span className="is-unspoken">{subtitle.text.slice(subtitle.spoken)}</span>
         </div>
 
-        <div className="bb-controls">
-          <button type="button" onClick={() => dispatch({ type: 'jump', beat: state.cursor.beat - 1 })} disabled={state.cursor.beat === 0} title="上一拍">⏮</button>
-          <button type="button" className="bb-play" onClick={() => (state.mode === 'idle' ? dispatch({ type: 'start' }) : dispatch({ type: 'pause' }))} title="暂停 / 继续（空格）">
-            {state.mode === 'idle' || state.paused ? '▶' : '❚❚'}
-          </button>
-          <button type="button" onClick={() => dispatch({ type: 'replay' })} disabled={state.mode === 'idle'} title="重讲这一拍">↺ 重讲</button>
-          <button type="button" onClick={() => dispatch({ type: 'jump', beat: state.cursor.beat + 1 })} disabled={state.cursor.beat >= lesson.beats.length - 1} title="下一拍">⏭</button>
-          <button type="button" onClick={() => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length])} title="语速">{speed}×</button>
-          <span className="bb-progress">
-            {part && <strong className="bb-part">第（{part}）问</strong>}
-            第 {state.cursor.beat + 1} / {lesson.beats.length}{pending ? '+' : ''} 拍
-          </span>
-          {onAsk && (
-            <button type="button" className="bb-hand" onClick={() => setAsk({})} disabled={state.mode === 'idle'} title="举手提问">✋ 举手</button>
-          )}
-          <span className="bb-tools">
-            <button type="button" onClick={() => changeZoom(-0.25)} disabled={zoom <= 1} title="缩小（Ctrl/⌘ + 滚轮）">－</button>
-            <span className="bb-zoom">{Math.round(zoom * 100)}%</span>
-            <button type="button" onClick={() => changeZoom(0.25)} disabled={zoom >= 2.5} title="放大（Ctrl/⌘ + 滚轮）">＋</button>
-            <button
-              type="button"
-              title="黑板亮度"
-              onClick={() => setTheme((t) => THEMES[(THEMES.findIndex((x) => x.id === t) + 1) % THEMES.length].id)}
-            >
-              ☀ {THEMES.find((x) => x.id === theme)?.label}
+        <div className="bb-transport" onClickCapture={(e) => {
+          // Pointer navigation should leave Space available for play/pause.
+          if (e.detail > 0) (e.target as Element).closest('button')?.blur();
+        }}>
+          <nav className="bb-timeline" aria-label={ui.step}>
+            {lesson.beats.map((b, i) => (
+              <button type="button" key={b.id} onClick={() => jump(i)}
+                title={`${i + 1}. ${plan.timelines[i].spoken.text}`}
+                className={i < state.cursor.beat || ended ? 'is-past' : ''}
+                aria-current={i === state.cursor.beat ? 'step' : undefined} />
+            ))}
+          </nav>
+          <div className="bb-controls">
+            <div className="bb-playback">
+              <button type="button" onClick={() => jump(state.cursor.beat - 1)} disabled={state.cursor.beat === 0} title={ui.previous}><Icon name="prev" /></button>
+              <button type="button" className="bb-play" onClick={togglePlayback} disabled={waiting} title={playLabel}>
+                <Icon name={ended ? 'replay' : running ? 'pause' : 'play'} />
+              </button>
+              <button type="button" onClick={() => jump(state.cursor.beat + 1)} disabled={state.cursor.beat >= lesson.beats.length - 1} title={ui.next}><Icon name="next" /></button>
+              <button type="button" onClick={() => dispatch({ type: 'replay' })} disabled={state.mode === 'idle'} title={ui.replay}><Icon name="replay" size={16} /><span>{ui.replay}</span></button>
+              <button type="button" onClick={() => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length])} title={ui.speed}>{speed}×</button>
+            </div>
+            <span className="bb-progress">
+              {part && <strong className="bb-part">{ui.part.replace('{n}', part)}</strong>}
+              {state.cursor.beat + 1} / {lesson.beats.length}{pending ? '+' : ''}
+            </span>
+            <button type="button" className="bb-hand" onClick={() => setAsk({})} disabled={state.mode === 'idle'} title={ui.ask}>
+              <Icon name="hand" />{ui.hand}
             </button>
-          </span>
+            <div className="bb-tools">
+              <button type="button" onClick={() => changeZoom(-0.25)} disabled={zoom <= 1} title={ui.zoomOut}><Icon name="minus" /></button>
+              <span className="bb-zoom">{Math.round(zoom * 100)}%</span>
+              <button type="button" onClick={() => changeZoom(0.25)} disabled={zoom >= 2.5} title={ui.zoomIn}><Icon name="plus" /></button>
+              <button type="button" title={ui.theme} onClick={() => setTheme((t) => (t + 1) % THEMES.length)}>
+                <Icon name="sun" />{ui.themes[theme]}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
       {ask && (
-        <AskPanel
-          about={ask.about ? plan.items.find((i) => i.id === ask.about) : undefined}
-          reply={ask.reply}
-          busy={ask.busy}
-          onSend={async (question) => {
-            if (!onAsk) {
-              setAsk({ ...ask, reply: '（样板课）这里不接模型。去「真实题目 · 整课」里举手，老师会插进来回答，讲完再接着讲。' });
-              return;
-            }
-            // 讲到一半、或者题还没答就举手：回答插在这一拍前面，答完从这一拍开头重讲、题再出一次；
-            // 这一拍已经讲完答完：插在它后面。
-            const i = Math.min(state.cursor.beat, lesson.beats.length - 1);
-            const current = lesson.beats[i];
-            const midBeat = state.mode === 'playing' && state.cursor.t > 0;
-            const openQuestion = state.mode === 'waiting' && ANSWERING_KINDS.has(current.interaction.kind) && !(current.id in state.answers);
-            const after = lesson.beats[(midBeat || openQuestion) && i > 0 ? i - 1 : i].id;
-            setAsk({ ...ask, busy: true });
-            try {
-              await onAsk({ question, about: ask.about ? { item: ask.about } : undefined, after });
-            } catch (error) {
-              setAsk((a) => a && { ...a, busy: false, reply: `没问成：${error instanceof Error ? error.message : String(error)}` });
-            }
-          }}
-          onClose={() => setAsk(null)}
-        />
+        <AskPanel request={ask} lesson={lesson} index={state.cursor.beat} locale={locale} port={port}
+          onClose={() => setAsk(null)} />
       )}
 
       {active && unmeasured.length > 0 && <Measurer items={unmeasured} onMeasured={onMeasured} />}
@@ -675,8 +642,7 @@ function InteractionCard({
   answered,
   liveParam,
   plan,
-  inputValue,
-  setInputValue,
+  ui,
   onAnswer,
   onIdea,
   onAgain,
@@ -689,25 +655,25 @@ function InteractionCard({
   answered: Answer | undefined;
   liveParam: number;
   plan: LessonPlan;
-  inputValue: string;
-  setInputValue: (v: string) => void;
-  onAnswer: (a: Answer, feedback?: { text: string; tone: 'right' | 'wrong' | 'info' }, given?: string) => void;
-  onIdea: (text: string) => Promise<void>;
+  ui: typeof PLAYER[Locale];
+  onAnswer: (a: Answer, feedback?: { text: string; tone: 'right' | 'wrong' | 'info' }) => void;
+  onIdea: (text: string) => void;
   onAgain: () => void;
   onAsk?: () => void;
   onLiveParam: (v: number) => void;
   onRestart: () => void;
 }) {
+  const [inputValue, setInputValue] = useState('');
   const locked = answered !== undefined;
   switch (interaction.kind) {
     case 'check':
       return (
         <div className="bb-card">
-          <div className="bb-card-prompt">{CHECK_PROMPTS[beatIndex % CHECK_PROMPTS.length]}</div>
+          <div className="bb-card-prompt">{ui.check[beatIndex % ui.check.length]}</div>
           <div className="bb-card-actions">
-            <button type="button" className="is-primary" onClick={() => onAnswer('done')}>明白了</button>
-            <button type="button" onClick={onAgain}>再讲一遍</button>
-            {onAsk && <button type="button" onClick={onAsk}>我有问题</button>}
+            <button type="button" className="is-primary" onClick={() => onAnswer('done')}>{ui.gotIt}</button>
+            <button type="button" onClick={onAgain}>{ui.again}</button>
+            {onAsk && <button type="button" onClick={onAsk}>{ui.ask}</button>}
           </div>
         </div>
       );
@@ -735,9 +701,9 @@ function InteractionCard({
               type="button"
               className={`bb-option is-unsure${answered === 'unsure' ? ' is-picked' : ''}`}
               disabled={locked}
-              onClick={() => onAnswer('unsure', { text: interaction.unsure ?? '没关系，我们一起来看。', tone: 'info' })}
+              onClick={() => onAnswer('unsure', { text: interaction.unsure ?? ui.fine, tone: 'info' })}
             >
-              <span className="bb-option-key">?</span>我不确定
+              <span className="bb-option-key">?</span>{ui.unsure}
             </button>
           </div>
         </div>
@@ -759,7 +725,7 @@ function InteractionCard({
                     ? { text: interaction.feedback.right, tone: 'right' }
                     : { text: interaction.feedback.wrong, tone: 'wrong' })}
                 >
-                  {v ? '对' : '不对'}
+                  {v ? ui.yes : ui.no}
                 </button>
               );
             })}
@@ -774,7 +740,7 @@ function InteractionCard({
             e.preventDefault();
             if (locked || !inputValue.trim()) return;
             const right = checkInput(inputValue, interaction);
-            onAnswer('done', right ? { text: interaction.feedback.right, tone: 'right' } : { text: interaction.feedback.wrong, tone: 'wrong' }, inputValue.trim());
+            onAnswer('done', right ? { text: interaction.feedback.right, tone: 'right' } : { text: interaction.feedback.wrong, tone: 'wrong' });
             setInputValue('');
           }}
         >
@@ -785,17 +751,17 @@ function InteractionCard({
               value={inputValue}
               disabled={locked}
               autoFocus
-              placeholder="写下你的答案"
+              placeholder={ui.input}
               onChange={(e) => setInputValue(e.target.value)}
             />
             {interaction.unit && <span className="bb-unit">{interaction.unit}</span>}
-            <button type="submit" className="is-primary" disabled={locked || !inputValue.trim()}>提交</button>
-            <button type="button" disabled={locked} onClick={() => onAnswer('unsure', { text: interaction.feedback.wrong, tone: 'info' })}>我不会</button>
+            <button type="submit" className="is-primary" disabled={locked || !inputValue.trim()}>{ui.submit}</button>
+            <button type="button" disabled={locked} onClick={() => onAnswer('unsure', { text: interaction.feedback.wrong, tone: 'info' })}>{ui.skip}</button>
           </div>
         </form>
       );
     case 'predict':
-      return <PredictCard prompt={interaction.prompt} locked={locked} onAnswer={onAnswer} onIdea={onIdea} />;
+      return <PredictCard ui={ui} prompt={interaction.prompt} locked={locked} onAnswer={onAnswer} onIdea={onIdea} />;
     case 'play': {
       const param = plan.figures[interaction.figure]?.params.find((p) => p.id === interaction.param);
       return (
@@ -806,13 +772,14 @@ function InteractionCard({
             <input
               type="range"
               className="bb-slider"
+              aria-label={param?.label ?? interaction.prompt}
               min={param?.min ?? 0}
               max={param?.max ?? 1}
               step={0.01}
               value={liveParam}
               onChange={(e) => onLiveParam(Number(e.target.value))}
             />
-            <button type="button" className="is-primary" onClick={() => onAnswer('done')}>继续</button>
+            <button type="button" className="is-primary" onClick={() => onAnswer('done')}>{ui.resume}</button>
           </div>
         </div>
       );
@@ -820,9 +787,9 @@ function InteractionCard({
     case 'end':
       return (
         <div className="bb-card is-end">
-          <div className="bb-card-prompt">这道题讲完了。</div>
+          <div className="bb-card-prompt">{ui.end}</div>
           <div className="bb-card-actions">
-            <button type="button" onClick={onRestart}>从头再看一遍</button>
+            <button type="button" onClick={onRestart}>{ui.restart}</button>
           </div>
         </div>
       );
@@ -833,28 +800,28 @@ function InteractionCard({
 
 /** 想一想：可以只在心里想（想好了 / 没思路），也可以写下来让老师接着说。 */
 function PredictCard({
+  ui,
   prompt,
   locked,
   onAnswer,
   onIdea,
 }: {
+  ui: typeof PLAYER[Locale];
   prompt: string;
   locked: boolean;
   onAnswer: (a: Answer, feedback?: { text: string; tone: 'right' | 'wrong' | 'info' }) => void;
-  onIdea: (text: string) => Promise<void>;
+  onIdea: (text: string) => void;
 }) {
   const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
   const idea = text.trim();
   return (
     <form
       className="bb-card"
       onSubmit={(e) => {
         e.preventDefault();
-        if (locked || busy) return;
+        if (locked) return;
         if (!idea) { onAnswer('done'); return; }
-        setBusy(true);
-        void onIdea(idea).finally(() => setBusy(false));
+        onIdea(idea);
       }}
     >
       <div className="bb-card-prompt"><Rich text={prompt} /></div>
@@ -862,51 +829,77 @@ function PredictCard({
         <input
           className="bb-input bb-idea"
           value={text}
-          disabled={locked || busy}
-          placeholder="写下你的想法（可以不写）"
+          disabled={locked}
+          placeholder={ui.idea}
           onChange={(e) => setText(e.target.value)}
         />
-        <button type="submit" className="is-primary" disabled={locked || busy}>
-          {busy ? '老师在看…' : idea ? '说给老师听' : '想好了'}
+        <button type="submit" className="is-primary" disabled={locked}>
+          {idea ? ui.share : ui.done}
         </button>
-        <button type="button" disabled={locked || busy} onClick={() => onAnswer('unsure', { text: '没关系，我们一起来看。', tone: 'info' })}>没思路，听老师讲</button>
+        <button type="button" disabled={locked} onClick={() => onAnswer('unsure', { text: ui.fine, tone: 'info' })}>{ui.stuck}</button>
       </div>
     </form>
   );
 }
 
-function AskPanel({ about, reply, busy, onSend, onClose }: { about?: AnyItem; reply?: string; busy?: boolean; onSend: (question: string) => void; onClose: () => void }) {
-  const [text, setText] = useState('');
-  const preview = about && about.kind !== 'figure' ? about.text : about ? '这张图' : '';
+function AskPanel({ request, lesson, index, locale, port, onClose }: {
+  request: FollowUp;
+  lesson: Lesson;
+  index: number;
+  locale: Locale;
+  port: number;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [text, setText] = useState(request.idea ?? '');
+  const [copied, setCopied] = useState<string | null>(null);
+  const [fallback, setFallback] = useState('');
+  const ui = PLAYER[locale];
+  const t = STRINGS[locale];
+  const item = request.about;
+  const title = request.idea ? ui.share : ui.ask;
+  const preview = !item || item.kind === 'problem' ? lesson.problem : item.kind === 'figure' ? ui.figure : item.text;
+
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    el.querySelector('textarea')?.focus();
+    return () => el.close();
+  }, []);
+
+  const copy = async () => {
+    const prompt = followUpPrompt(lesson, index, request, text, port);
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopied(text);
+      setFallback('');
+    } catch {
+      setFallback(prompt);
+    }
+  };
+
   return (
-    <div className="bb-ask" role="dialog" aria-label="提问">
-      <div className="bb-ask-head">
-        <span>✋ 向老师提问</span>
-        <button type="button" onClick={onClose} aria-label="关闭">✕</button>
-      </div>
-      {about && (
-        <div className="bb-ask-about">
-          关于：<Rich text={preview} />
+    <dialog ref={dialog} className="bb-ask" aria-label={title} onCancel={onClose}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) void copy(); }}>
+        <div className="bb-ask-head">
+          <Icon name="hand" size={22} />{title}
+          <button type="button" onClick={onClose} aria-label={t.close}><Icon name="close" /></button>
         </div>
-      )}
-      {reply ? (
-        <div className="bb-ask-reply">{reply}</div>
-      ) : busy ? (
-        <div className="bb-ask-reply is-wait">老师在想怎么回答…</div>
-      ) : (
-        <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) onSend(text.trim()); }}>
-          <textarea
-            autoFocus
-            rows={2}
-            value={text}
-            placeholder={about ? '这一步为什么？这个数从哪来？' : '哪里没听懂？'}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <div className="bb-ask-actions">
-            <button type="submit" className="is-primary" disabled={!text.trim()}>发送</button>
-          </div>
-        </form>
-      )}
-    </div>
+        <div className="bb-ask-about"><Rich text={preview} /></div>
+        <textarea rows={3} value={text} placeholder={ui.placeholder} aria-label={title}
+          onChange={(e) => { setText(e.target.value); setFallback(''); setCopied(null); }} />
+        <p role="status" className={copied === text ? 'is-copied' : ''}>
+          {fallback ? ui.fallback : copied === text ? t.copied : t.raiseHandDesc}
+        </p>
+        {fallback && (
+          <textarea rows={5} readOnly value={fallback} aria-label={ui.context} onFocus={(e) => e.target.select()} />
+        )}
+        <div className="bb-ask-actions">
+          <button type="button" onClick={onClose}>{t.close}</button>
+          <button type="submit" className="is-primary" disabled={!text.trim()}><Icon name="copy" />{t.copyPrompt}</button>
+        </div>
+      </form>
+    </dialog>
   );
 }

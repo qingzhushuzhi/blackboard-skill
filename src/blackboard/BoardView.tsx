@@ -2,7 +2,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { elementBox, evaluateFigure, figureBounds, figureTransform } from './figure.ts';
 import { FigureView } from './FigureView.tsx';
-import { COLUMN_W, PAGE_H, PAGE_W, type BoardLayout, type ItemBox } from './layout.ts';
+import { COLUMN_W, type BoardLayout, type ItemBox } from './layout.ts';
 import { richHtml, SPAN_CLASS, spanIdOf } from './rich.ts';
 import {
   hashSeed,
@@ -95,7 +95,7 @@ export function BoardView({
       pageRefs.current.forEach((page) => {
         if (!page) return;
         const pr = page.getBoundingClientRect();
-        const k = pr.width / PAGE_W || 1;
+        const k = pr.width / layout.width || 1;
         page.querySelectorAll<HTMLElement>(`[data-item] .${SPAN_CLASS}`).forEach((span) => {
           const itemId = span.closest<HTMLElement>('[data-item]')?.dataset.item;
           const id = spanIdOf(span.className);
@@ -112,9 +112,9 @@ export function BoardView({
     void document.fonts?.ready.then(measure);
   }, [layout, stage.w, stage.h]);
 
-  const base = stage.w && stage.h ? Math.min(stage.w / PAGE_W, stage.h / PAGE_H) * 0.94 : 0;
+  const base = stage.w && stage.h ? Math.min(stage.w / layout.width, stage.h / layout.height) * 0.94 : 0;
   const k = base * camera.zoom;
-  const pageTop = (page: number) => page * (PAGE_H + PAGE_GAP);
+  const pageTop = (page: number) => page * (layout.height + PAGE_GAP);
   const transform = `translate(${stage.w / 2}px, ${stage.h / 2}px) scale(${k}) translate(${-camera.cx}px, ${-(pageTop(camera.page) + camera.cy)}px)`;
 
   const boxOf = (id: string): ItemBox | undefined => layout.boxes[id];
@@ -159,13 +159,13 @@ export function BoardView({
         </defs>
       </svg>
       {base > 0 && (
-        <div className={`bb-strip${dragging ? ' is-dragging' : ''}`} style={{ transform, width: PAGE_W }}>
+        <div className={`bb-strip${dragging ? ' is-dragging' : ''}`} style={{ transform, width: layout.width }}>
           {Array.from({ length: layout.pages }, (_, page) => (
             <div
               key={page}
               ref={(el) => { pageRefs.current[page] = el; }}
               className={`bb-page${page === camera.page ? ' is-current' : ''}`}
-              style={{ top: pageTop(page), width: PAGE_W, height: PAGE_H, visibility: page < visiblePages ? 'visible' : 'hidden' }}
+              style={{ top: pageTop(page), width: layout.width, height: layout.height, visibility: page < visiblePages ? 'visible' : 'hidden' }}
             >
               {plan.items.map((item) => {
                 const box = layout.boxes[item.id];
@@ -305,7 +305,7 @@ function Ink({
   });
 
   return (
-    <svg className="bb-ink" width={PAGE_W} height={PAGE_H} viewBox={`0 0 ${PAGE_W} ${PAGE_H}`}>
+    <svg className="bb-ink" width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`}>
       <g>{fills}</g>
       <g filter="url(#bb-chalk)">{strokes}</g>
       <g>{pointers}</g>

@@ -19,59 +19,98 @@ html, body, #root {
 .sm-topbar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  background: #18201b;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  gap: 12px;
+  padding: 11px clamp(12px, 3vw, 44px);
+  background: #151f1b;
+  border-bottom: 1px solid #29322e;
   flex-shrink: 0;
-  flex-wrap: wrap;
+  color-scheme: dark;
+  white-space: nowrap;
 }
 
-.sm-brand {
-  font-weight: 600;
-  font-size: 14px;
-  letter-spacing: 0.02em;
-  display: flex;
+.sm-brand,
+.sm-picker,
+.sm-status,
+.sm-btn,
+.sm-drawer h3 {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
+.sm-brand {
+  font-weight: 620;
+  font-size: 17px;
+  letter-spacing: 0.02em;
+  margin-right: 10px;
+}
+
+.sm-brand svg,
+.sm-drawer h3 svg { color: #a6e1be; }
+
+.sm-status {
+  color: #a5b8ad;
+  font-size: 12px;
+  margin: 0 8px 0 auto;
+}
+
 .sm-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: #6b7280;
+  background: #8e9793;
 }
 
 .sm-dot.is-live {
-  background: #4ade80;
-  box-shadow: 0 0 8px rgba(74, 222, 128, 0.7);
+  background: #80dbac;
+  box-shadow: 0 0 0 4px #80dbac16;
 }
 
-.sm-select,
+.sm-picker,
 .sm-btn {
-  background: rgba(255, 255, 255, 0.08);
-  color: #edf1ea;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 7px;
-  padding: 5px 10px;
-  font-size: 12.5px;
+  position: relative;
+  color: #ecf3ef;
+  border: 1px solid #ffffff1c;
+  background: #ffffff08;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 14px;
   cursor: pointer;
 }
 
-.sm-btn:hover,
-.sm-select:hover {
-  background: rgba(255, 255, 255, 0.14);
+.sm-picker svg {
+  position: absolute;
+  pointer-events: none;
+  color: #c4d5cb;
 }
 
-.sm-btn.is-primary {
-  background: #2f6f4e;
-  border-color: #46966c;
+.sm-picker svg:first-child { left: 11px; }
+.sm-picker svg:last-child { right: 9px; }
+.sm-lesson { min-width: 0; }
+.sm-locale { border-color: transparent; background: transparent; }
+
+.sm-select {
+  appearance: none;
+  min-width: 0;
+  max-width: 40vw;
+  text-overflow: ellipsis;
+  padding: 0 32px 0 36px;
+  min-height: 34px;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
 }
 
-.sm-spacer {
-  flex: 1;
+.sm-btn {
+  min-height: 36px;
+  padding: 6px 12px;
 }
+
+.sm-btn:hover, .sm-picker:hover { background: #ffffff12; }
+.sm-btn.is-primary { background: #2f6f4e; border-color: #46966c; }
 
 .sm-stage {
   flex: 1;
@@ -79,31 +118,60 @@ html, body, #root {
   position: relative;
 }
 
-.sm-drawer-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.52);
-  display: flex;
-  justify-content: flex-end;
-  z-index: 60;
+.sm-drawer {
+  width: min(420px, 94vw);
+  max-width: none;
+  max-height: none;
+  margin: 0 0 0 auto;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: #1b241f;
+  color: inherit;
+  color-scheme: dark;
 }
 
-.sm-drawer {
-  width: min(440px, 94vw);
-  height: 100%;
-  background: #1b241f;
-  border-left: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 20px;
-  overflow-y: auto;
+.sm-drawer::backdrop { background: #03090780; }
+.sm-drawer-body {
   box-sizing: border-box;
+  padding: 24px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
+  min-height: 100%;
 }
 
 .sm-drawer h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: 18px;
+}
+
+@media (max-width: 800px) {
+  .sm-topbar { gap: 6px; padding: 8px 10px; }
+  .sm-status { margin-right: 4px; }
+  .sm-status span:last-child { display: none; }
+  .sm-brand { font-size: 15px; margin-right: 2px; gap: 5px; }
+  .sm-picker, .sm-btn { font-size: 13px; }
+  .sm-btn { padding-inline: 9px; }
+}
+
+@media (max-width: 560px) and (orientation: portrait) {
+  .sm-topbar { display: grid; grid-template-columns: 1fr auto auto; }
+  .sm-brand { grid-area: 1 / 1; }
+  .sm-status { grid-area: 2 / 2 / 3 / 4; margin-right: 6px; }
+  .sm-status span:last-child { display: inline; }
+  .sm-lesson { grid-area: 2 / 1; }
+  .sm-select { max-width: 100%; width: 100%; }
+  .sm-locale { grid-area: 1 / 2; }
+  .sm-voice { grid-area: 1 / 3; }
+}
+
+@media (max-width: 440px), (max-height: 520px) {
+  .sm-brand { font-size: 14px; }
+  .sm-locale svg:first-child { display: none; }
+  .sm-locale select { padding-left: 6px; padding-right: 24px; }
+  .sm-topbar { padding: 4px 9px; gap: 4px; }
+  .sm-btn, .sm-select { min-height: 32px; }
 }
 
 .sm-field {

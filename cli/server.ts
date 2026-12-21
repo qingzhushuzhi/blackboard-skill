@@ -1,8 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { contextFromLesson, createRepairContext, repairBeat } from '../src/blackboard/beat-repair.ts';
+import { packageRoot } from './paths.ts';
+import { closingBeat, contextFromLesson, createRepairContext, repairBeat } from '../src/blackboard/beat-repair.ts';
 import { DEMO_LESSONS } from '../src/blackboard/demo-lessons.ts';
 import { figureIssues } from '../src/blackboard/figure-check.ts';
 import { failedChecks, mathPlanIssues } from '../src/blackboard/math-check.ts';
@@ -31,23 +31,51 @@ export interface CheckReport {
   repaired: Lesson;
 }
 
-/** Deterministic validation + auto-repair for a Lesson (supports both math and general lessons). */
-export function checkAndRepairLesson(input: Lesson | LessonPayload): CheckReport {
-  const payload: LessonPayload = 'lesson' in input && input.lesson ? input : { lesson: input as Lesson, math: null };
+/** Keep invalid JSON shapes in the same diagnostic format as invalid lessons. */
+function invalidLesson(message: string): CheckReport {
+  return {
+    ok: false, mathIssues: [], figureIssues: {}, repairNotes: [],
+    lessonIssues: [{ beat: '', message }],
+    repaired: { id: '', title: '', problem: '', figures: [], beats: [] },
+  };
+}
+
+export function checkAndRepairLesson(input: unknown): CheckReport {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return invalidLesson('Expected a lesson object.');
+  const payload = 'lesson' in input ? input as LessonPayload : { lesson: input as Lesson, math: null };
   const raw = payload.lesson;
   const math = payload.math ?? null;
+  if (!raw || typeof raw.problem !== 'string' || !Array.isArray(raw.beats)
+    || (raw.figures != null && !Array.isArray(raw.figures))
+    || (raw.id != null && typeof raw.id !== 'string') || (raw.title != null && typeof raw.title !== 'string')) {
+    return invalidLesson('Expected lesson.problem (string), lesson.beats (array) and optional lesson.figures (array).');
+  }
+  if (math !== null && (!Array.isArray(math.steps) || !Array.isArray(math.checks) || !math.answer
+    || math.steps.some((step) => !step || Object.values(step.results ?? {}).some((v) => typeof v !== 'string'))
+    || math.checks.some((c) => typeof c?.left !== 'string' || typeof c?.right !== 'string'))) {
+    return invalidLesson('Expected math.steps with string results, math.checks with left/right expressions and math.answer.');
+  }
 
   const mIssues = math ? [...mathPlanIssues(math, raw.problem), ...failedChecks(math.checks)] : [];
-  const fIssues: Record<string, string[]> = {};
+  const fIssues: Record<string, string[]> = Object.create(null);
+  const figures = new Set<string>();
   for (const fig of raw.figures ?? []) {
-    const issues = figureIssues(fig);
-    if (issues.length) fIssues[fig.id] = issues;
+    if (!fig || typeof fig.id !== 'string' || !fig.id) return invalidLesson('Each figure needs an id.');
+    if (figures.has(fig.id)) return invalidLesson(`Duplicate figure id: ${fig.id}`);
+    figures.add(fig.id);
+    try {
+      const issues = figureIssues(fig, raw.problem);
+      if (issues.length) fIssues[fig.id] = issues;
+    } catch (error) {
+      fIssues[fig.id] = [`Invalid figure structure: ${error instanceof Error ? error.message : error}`];
+    }
   }
 
   const ctx = createRepairContext({
     problem: raw.problem,
-    figures: raw.figures ?? [],
-    math,
+    figures: (raw.figures ?? []).filter((fig) => !fIssues[fig.id]),
+    // The client cannot assert verification. Only local checks can enable grading.
+    math: math ? { ...math, verified: mIssues.length === 0 } : null,
     phases: ['open', 'read', 'teach', 'wrap'],
   });
   const repairedBeats: Beat[] = [];
@@ -55,7 +83,7 @@ export function checkAndRepairLesson(input: Lesson | LessonPayload): CheckReport
   const rawBeats = raw.beats ?? [];
   rawBeats.forEach((rawBeat, idx) => {
     const res = repairBeat(rawBeat, ctx, { allowEnd: idx === rawBeats.length - 1 });
-    for (const note of res.notes) repairNotes.push(`[${rawBeat.id ?? '?'}] ${note}`);
+    for (const note of res.notes) repairNotes.push(`[${rawBeat?.id ?? '?'}] ${note}`);
     if (!res.dropped) repairedBeats.push(res.beat);
   });
 
@@ -68,6 +96,7 @@ export function checkAndRepairLesson(input: Lesson | LessonPayload): CheckReport
   };
 
   const lIssues = lessonIssues(repaired);
+  if (!repaired.beats.length) lIssues.push({ beat: '', message: 'Lesson has no valid beats.' });
   const ok = mIssues.length === 0 && Object.keys(fIssues).length === 0 && lIssues.length === 0 && repaired.beats.length > 0;
   return { ok, mathIssues: mIssues, figureIssues: fIssues, lessonIssues: lIssues, repairNotes, repaired };
 }
@@ -104,17 +133,13 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const text = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
     'Cache-Control': 'no-store',
   });
   res.end(text);
 }
 
 export function defaultWebDistDir(): string {
-  const here = fileURLToPath(new URL('.', import.meta.url));
-  // When running from dist/cli/cli/server.js -> dist/web; when running from cli/server.ts -> dist/web.
-  if (here.includes('/dist/cli/')) return join(here, '..', '..', 'web');
-  return join(here, '..', 'dist', 'web');
+  return join(packageRoot, 'dist', 'web');
 }
 
 export async function startBlackboardServer(options: BlackboardServerOptions = {}) {
@@ -125,7 +150,8 @@ export async function startBlackboardServer(options: BlackboardServerOptions = {
   let currentLesson: Lesson = options.initialLesson ?? DEMO_LESSONS[0];
   let revision = 1;
   let lastJump: { beatId: string; nonce: number } | null = null;
-  const lessons: Lesson[] = options.initialLesson ? [options.initialLesson, ...DEMO_LESSONS] : [...DEMO_LESSONS];
+  const lessons = new Map(DEMO_LESSONS.map((lesson) => [lesson.id, lesson]));
+  lessons.set(currentLesson.id, currentLesson);
   const sseClients = new Set<ServerResponse>();
 
   const broadcast = (event: string, data: unknown) => {
@@ -140,20 +166,25 @@ export async function startBlackboardServer(options: BlackboardServerOptions = {
   };
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', `http://${host}:${port}`);
-    const path = url.pathname;
-
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
-      });
-      res.end();
-      return;
-    }
-
     try {
+      const url = new URL(req.url ?? '/', `http://${host}:${port}`);
+      const path = url.pathname;
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      // The player and Vite proxy are same-origin. CLI requests have no Origin.
+      if (path.startsWith('/api/')) {
+        const { origin, host: authority } = req.headers;
+        if (!authority || !/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(authority)
+          || (origin !== undefined && origin !== `http://${authority}`)) {
+          sendJson(res, 403, { error: 'Only local same-origin requests are allowed.' });
+          return;
+        }
+        if ((req.method === 'POST' || req.method === 'PUT')
+          && req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+          sendJson(res, 415, { error: 'Expected application/json.' });
+          return;
+        }
+      }
       if (path === '/api/health' && req.method === 'GET') {
         sendJson(res, 200, { ok: true, revision, lessonId: currentLesson.id });
         return;
@@ -163,9 +194,10 @@ export async function startBlackboardServer(options: BlackboardServerOptions = {
         const [ttsCfg, profile] = await Promise.all([loadTtsConfig(), loadLearnerProfile()]);
         sendJson(res, 200, {
           revision,
+          port: req.socket.localPort,
           lesson: currentLesson,
           jumpTo: lastJump,
-          lessons: lessons.map((l) => ({ id: l.id, title: l.title })),
+          lessons: Array.from(lessons.values(), (l) => ({ id: l.id, title: l.title })),
           tts: toPublicTtsConfig(ttsCfg),
           profile,
         });
@@ -186,7 +218,7 @@ export async function startBlackboardServer(options: BlackboardServerOptions = {
 
       if (path === '/api/lessons/select' && req.method === 'POST') {
         const body = (await readJsonBody(req)) as { id?: string };
-        const found = lessons.find((l) => l.id === body.id);
+        const found = body.id && lessons.get(body.id);
         if (!found) {
           sendJson(res, 404, { error: 'Lesson not found' });
           return;
@@ -204,7 +236,6 @@ export async function startBlackboardServer(options: BlackboardServerOptions = {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
           Connection: 'keep-alive',
-          'Access-Control-Allow-Origin': '*',
         });
         res.write(`event: ready\ndata: ${JSON.stringify({ revision })}\n\n`);
         sseClients.add(res);
@@ -213,16 +244,14 @@ export async function startBlackboardServer(options: BlackboardServerOptions = {
       }
 
       if (path === '/api/lesson' && req.method === 'POST') {
-        const body = (await readJsonBody(req)) as Lesson | LessonPayload;
+        const body = await readJsonBody(req);
         const report = checkAndRepairLesson(body);
-        if (report.repaired.beats.length === 0) {
-          sendJson(res, 400, { error: 'Lesson has no valid beats', report });
+        if (!report.ok) {
+          sendJson(res, 400, { error: 'Lesson validation failed', report });
           return;
         }
         currentLesson = report.repaired;
-        const existingIdx = lessons.findIndex((l) => l.id === currentLesson.id);
-        if (existingIdx >= 0) lessons[existingIdx] = currentLesson;
-        else lessons.unshift(currentLesson);
+        lessons.set(currentLesson.id, currentLesson);
         lastJump = null;
         revision += 1;
         broadcast('lesson', { revision, lesson: currentLesson, jumpTo: null });
@@ -231,20 +260,33 @@ export async function startBlackboardServer(options: BlackboardServerOptions = {
       }
 
       if (path === '/api/beats/insert' && req.method === 'POST') {
-        const body = (await readJsonBody(req)) as { afterBeatId?: string; beats?: Beat[] };
+        const body = (await readJsonBody(req)) as { lessonId?: string; afterBeatId?: string; beats?: Beat[] };
+        if (body?.lessonId !== undefined && body.lessonId !== currentLesson.id) {
+          sendJson(res, 409, { error: 'The active lesson has changed. Select the original lesson and try again.' });
+          return;
+        }
+        if (!body?.afterBeatId) {
+          sendJson(res, 400, { error: 'afterBeatId is required' });
+          return;
+        }
         const incoming = Array.isArray(body.beats) ? body.beats : [];
         if (!incoming.length) {
           sendJson(res, 400, { error: 'beats array is required' });
           return;
         }
-        const idx = body.afterBeatId
-          ? currentLesson.beats.findIndex((b) => b.id === body.afterBeatId)
-          : currentLesson.beats.length - 1;
-        const insertAt = idx >= 0 ? idx + 1 : currentLesson.beats.length;
+        const idx = currentLesson.beats.findIndex((b) => b.id === body.afterBeatId);
+        if (idx < 0) {
+          sendJson(res, 404, { error: 'Anchor beat not found', afterBeatId: body.afterBeatId });
+          return;
+        }
+        const insertAt = idx + 1;
+        const past = currentLesson.beats.slice(0, insertAt);
+        const future = currentLesson.beats.slice(insertAt);
         const ctx = contextFromLesson({
           problem: currentLesson.problem,
           figures: currentLesson.figures,
-          past: currentLesson.beats.slice(0, insertAt),
+          past,
+          reserved: future.flatMap((b) => b.actions.flatMap((a) => a.op === 'write' ? [a.item.id] : [])),
           math: null,
           idPrefix: `q${revision}_`,
         });
@@ -261,12 +303,16 @@ export async function startBlackboardServer(options: BlackboardServerOptions = {
           return;
         }
 
-        const nextBeats = [
-          ...currentLesson.beats.slice(0, insertAt),
-          ...repaired,
-          ...currentLesson.beats.slice(insertAt),
-        ];
+        const nextBeats = [...past, ...repaired, ...future];
+        // A question about the conclusion must also be reachable on replay.
+        if (!future.length && past[idx].interaction.kind === 'end') {
+          nextBeats[idx] = { ...past[idx], interaction: { kind: 'none' } };
+          const last = nextBeats[nextBeats.length - 1];
+          if (last.interaction.kind === 'none') last.interaction = { kind: 'end' };
+          else nextBeats.push(closingBeat(ctx));
+        }
         currentLesson = { ...currentLesson, figures: Object.values(ctx.figures), beats: nextBeats };
+        lessons.set(currentLesson.id, currentLesson);
         revision += 1;
         lastJump = { beatId: repaired[0].id, nonce: revision };
         broadcast('lesson', { revision, lesson: currentLesson, jumpTo: lastJump });
@@ -296,13 +342,16 @@ export async function startBlackboardServer(options: BlackboardServerOptions = {
         res.writeHead(200, {
           'Content-Type': contentType,
           'Content-Length': String(audio.length),
-          'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'no-store',
         });
         res.end(audio);
         return;
       }
 
+      if (path.startsWith('/api/')) {
+        sendJson(res, 404, { error: 'Unknown API route' });
+        return;
+      }
       // Static files from dist/web
       const rel = path === '/' ? 'index.html' : path.replace(/^\/+/, '');
       const safePath = normalize(join(webDir, rel));
@@ -322,7 +371,7 @@ export async function startBlackboardServer(options: BlackboardServerOptions = {
       res.writeHead(200, { 'Content-Type': MIME[extname(target)] ?? 'application/octet-stream' });
       res.end(content);
     } catch (err) {
-      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      sendJson(res, err instanceof SyntaxError ? 400 : 500, { error: err instanceof Error ? err.message : String(err) });
     }
   });
 
@@ -338,6 +387,9 @@ export async function startBlackboardServer(options: BlackboardServerOptions = {
     host,
     port: actualPort,
     url: `http://${host}:${actualPort}`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => new Promise<void>((resolve) => {
+      for (const client of sseClients) client.end();
+      server.close(() => resolve());
+    }),
   };
 }

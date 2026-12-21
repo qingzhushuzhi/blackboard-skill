@@ -1,0 +1,12 @@
+[
+  {
+    "id": "q1",
+    "phase": "teach",
+    "say": "这两项分别来自哪儿呢？[[1]]第一个括号的前一项乘第二个括号的后一项，反过来再乘一次。[[2]]乘法可以交换顺序，所以这两个积相等。",
+    "actions": [
+      { "at": 1, "op": "point", "target": { "item": "product" } },
+      { "at": 2, "op": "write", "item": { "id": "crossProducts", "kind": "note", "text": "$ab+ba=ab+ab=2ab$" } }
+    ],
+    "interaction": { "kind": "check" }
+  }
+]
